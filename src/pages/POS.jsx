@@ -17,6 +17,8 @@ import PropTypes from 'prop-types';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import { Invoice } from '../components/receipt/Invoice';
+import { useLicence } from '../context/LicenceContext';
+import { LicencePanel } from '../components/licence/LicencePanel';
 import { gstinError, stateCodeFromGstin, INDIAN_STATES } from '../lib/gst';
 
 import ipcRenderer from '../lib/ipc';
@@ -257,6 +259,7 @@ const POS = () => {
     } = useShop();
     const { toast } = useToast();
     const { currentUser } = useAuth();
+    const licence = useLicence();
 
     const [searchTerm, setSearchTerm] = useState('');
     const [discountType, setDiscountType] = useState('percent');
@@ -412,6 +415,16 @@ const POS = () => {
         setCartOpen(false);
         setPaymentModalOpen(false);
     };
+
+    if (licence?.status && !licence.status.canBill) {
+        return (
+            <div className="max-w-lg mx-auto bg-white border border-slate-200 rounded-2xl p-6 shadow-card space-y-4">
+                <h2 className="text-lg font-bold text-slate-900">Activate RetailOS to keep billing</h2>
+                <p className="text-sm text-slate-500">Your products, bills and credits are all still here. You can view them anytime.</p>
+                <LicencePanel compact />
+            </div>
+        );
+    }
 
     return (
         <div className="flex h-[calc(100vh-8rem)] gap-5 relative">

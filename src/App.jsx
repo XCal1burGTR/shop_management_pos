@@ -19,6 +19,8 @@ import {
     Banknote, Smartphone, CreditCard
 } from 'lucide-react';
 import { cn } from './utils/cn';
+import { LicenceProvider } from './context/LicenceContext';
+import { LicenceBanner } from './components/licence/LicencePanel';
 import PropTypes from 'prop-types';
 
 // ── Stat card ────────────────────────────────────────────────────────────────
@@ -617,8 +619,15 @@ AdminDashboard.propTypes = {
 
 // ── App Shell ────────────────────────────────────────────────────────────────
 function AppContent() {
-    const [activePage, setActivePage] = useState('dashboard');
+    const [activePage, setActivePageRaw] = useState('dashboard');
+    const [settingsTab, setSettingsTab] = useState(null);
     const { isAdmin } = useAuth();
+    // 'settings:licence' opens Settings on a given tab.
+    const setActivePage = (page) => {
+        const [p, tab] = String(page).split(':');
+        setSettingsTab(tab || null);
+        setActivePageRaw(p);
+    };
 
     const renderPage = () => {
         // Admin can only access dashboard, settings, users
@@ -635,13 +644,13 @@ function AppContent() {
             case 'orders':    return <Orders />;
             case 'products':  return <Products />;
             case 'credit':    return <Credit />;
-            case 'settings':  return <Settings />;
+            case 'settings':  return <Settings key={settingsTab || 'store'} initialTab={settingsTab || undefined} />;
             default:          return <Dashboard onNavigate={setActivePage} />;
         }
     };
 
     return (
-        <Layout activePage={activePage} onNavigate={setActivePage}>
+        <Layout activePage={activePage} onNavigate={setActivePage} banner={<LicenceBanner onOpen={() => setActivePage('settings:licence')} />}>
             {renderPage()}
         </Layout>
     );
@@ -695,7 +704,9 @@ export default function App() {
             <ShopProvider>
                 <ToastProvider>
                     <AuthProvider>
-                        <AppRoot />
+                        <LicenceProvider>
+                            <AppRoot />
+                        </LicenceProvider>
                     </AuthProvider>
                 </ToastProvider>
             </ShopProvider>

@@ -3,7 +3,7 @@ import PropTypes from 'prop-types';
 import Sidebar from './Sidebar';
 import Navbar from './Navbar';
 
-const Layout = ({ children, activePage, onNavigate }) => {
+const Layout = ({ children, activePage, onNavigate, banner = null }) => {
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [isMobile, setIsMobile] = useState(false);
@@ -72,6 +72,7 @@ const Layout = ({ children, activePage, onNavigate }) => {
                     isMobile={isMobile}
                 />
 
+                {banner}
                 <main className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar">
                     <div className="w-full px-4 sm:px-6 lg:px-8 pt-6 pb-10">
                         <div
@@ -91,6 +92,7 @@ Layout.propTypes = {
     children: PropTypes.node.isRequired,
     activePage: PropTypes.string.isRequired,
     onNavigate: PropTypes.func.isRequired,
+    banner: PropTypes.node,
 };
 
 export default Layout;

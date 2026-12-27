@@ -5,7 +5,7 @@ import { Input } from '../components/ui/Input';
 import { Modal, ModalBody, ModalFooter } from '../components/ui/Modal';
 import {
     Save, Upload, Building, Phone, Mail, FileText,
-    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User
+    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User, KeyRound
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { cn } from '../utils/cn';
@@ -13,6 +13,7 @@ import PropTypes from 'prop-types';
 import Cropper from 'react-easy-crop';
 import { gstinError, stateCodeFromGstin, INDIAN_STATES, GST_SCHEME } from '../lib/gst';
 import { Select } from '../components/ui/Select';
+import { LicencePanel } from '../components/licence/LicencePanel';
 
 const getCroppedImg = async (imageSrc, pixelCrop) => {
     const image = new Image();
@@ -58,15 +59,16 @@ const TABS = [
     { id: 'gst',     label: 'GST',     icon: FileText },
     { id: 'receipt', label: 'Receipt', icon: Receipt  },
     { id: 'owner',   label: 'Owner',   icon: User     },
+    { id: 'licence', label: 'Licence', icon: KeyRound },
     { id: 'danger',  label: 'Danger',  icon: AlertTriangle },
 ];
 
-const Settings = () => {
+const Settings = ({ initialTab = 'store' }) => {
     const { settings, updateSettings, resetAllData } = useShop();
     const { toast } = useToast();
 
     const [formData, setFormData]   = useState(settings);
-    const [activeTab, setActiveTab] = useState('store');
+    const [activeTab, setActiveTab] = useState(initialTab);
     const [isSaving, setIsSaving]   = useState(false);
 
     const [imageSrc,          setImageSrc]          = useState(null);
@@ -280,6 +282,9 @@ const Settings = () => {
                     </div>
                 )}
 
+                {/* Licence tab */}
+                {activeTab === 'licence' && <LicencePanel />}
+
                 {/* Danger tab */}
                 {activeTab === 'danger' && (
                     <div className="max-w-lg">
@@ -304,7 +309,7 @@ const Settings = () => {
             </div>
 
             {/* ── Save button (hidden on danger tab) ── */}
-            {activeTab !== 'danger' && (
+            {activeTab !== 'danger' && activeTab !== 'licence' && (
                 <div className="flex items-center gap-3 flex-shrink-0">
                     <Button type="submit" size="sm" disabled={isSaving} variant={isSaving ? 'outline' : 'primary'}>
                         {isSaving
@@ -364,5 +369,7 @@ const Settings = () => {
         </form>
     );
 };
+
+Settings.propTypes = { initialTab: PropTypes.string };
 
 export default Settings;

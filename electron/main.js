@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import { fileURLToPath } from 'url';
 import Store from 'electron-store';
+import { createLicenceService } from './licence.js';
 
 // POS_DATA_DIR lets tests and support staff point the app at another data folder.
 const DATA_DIR = process.env.POS_DATA_DIR || 'C:\\ProgramData\\pos_data';
@@ -45,6 +46,16 @@ const createWindow = () => {
         mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
     }
 };
+
+// Licence / trial
+let licence;
+const getLicence = () => {
+    if (!licence) licence = createLicenceService({ get: (k) => store.get(k), set: (k, v) => store.set(k, v) }, app.getPath('userData'));
+    return licence;
+};
+ipcMain.handle('licence:status', () => getLicence().status());
+ipcMain.handle('licence:activate', (event, key) => getLicence().activate(key));
+ipcMain.handle('licence:deactivate', () => getLicence().deactivate());
 
 // IPC Handlers for Data Persistence
 ipcMain.handle('get-data', (event, key) => {
