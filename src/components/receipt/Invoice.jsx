@@ -171,7 +171,7 @@ export const A4Invoice = ({ m, settings }) => {
 
             <div style={S.footer}>
                 <p style={{ fontWeight: '700', fontSize: '13px', margin: '0 0 4px' }}>{settings.footerMessage || 'Thank you for your business!'}</p>
-                {settings.softwareCredit !== '' && <p style={{ color: '#aaa', fontSize: '10px', margin: 0 }}>{settings.softwareCredit || 'Billing by RetailOS'}</p>}
+                {settings.softwareCredit && <p style={{ color: '#aaa', fontSize: '10px', margin: 0 }}>{settings.softwareCredit}</p>}
             </div>
         </div>
     );
@@ -252,7 +252,7 @@ export const ThermalReceipt = ({ m, settings, width }) => {
             {m.pricesIncludeGst && !m.isComposition && <div style={{ fontSize: '0.85em', marginTop: '3px' }}>Prices inclusive of GST.</div>}
             <div style={t.hr} />
             <div style={t.center}>{settings.footerMessage || 'Thank you!'}</div>
-            {settings.softwareCredit !== '' && <div style={{ ...t.center, fontSize: '0.8em' }}>{settings.softwareCredit || 'Billing by RetailOS'}</div>}
+            {settings.softwareCredit && <div style={{ ...t.center, fontSize: '0.8em' }}>{settings.softwareCredit}</div>}
         </div>
     );
 };

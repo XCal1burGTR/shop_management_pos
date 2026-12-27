@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { hasIpc, invoke as ipcInvoke, send as ipcSend } from '../lib/ipc';
+import { BRAND } from '../brand';
 import { computeInvoice, stateCodeFromGstin, GST_SCHEME } from '../lib/gst';
 
 const ShopContext = createContext();
@@ -38,17 +39,18 @@ export const ShopProvider = ({ children }) => {
     const [credits, setCredits] = useState([]);
     const [invoiceCounter, setInvoiceCounter] = useState(0);
     const [settings, setSettings] = useState({
-        storeName: 'Aman Communication',
-        address: 'Main Market, City',
-        phone: '9876543210',
-        email: 'store@example.com',
+        storeName: '',
+        address: '',
+        phone: '',
+        email: '',
         gstin: '',
         pan: '',
         logo: '', // Base64 string
-        ownerName: 'Your Name',
+        ownerName: '',
         ownerPhone: '',
         ownerEmail: '',
         footerMessage: 'Thank you for shopping with us!',
+        softwareCredit: BRAND.billCredit, // line under the footer on bills; '' hides it
         // GST
         gstScheme: GST_SCHEME.REGULAR,   // 'regular' | 'composition'
         stateCode: '',                   // shop's state, for place of supply

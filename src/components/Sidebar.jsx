@@ -1,4 +1,5 @@
 import PropTypes from 'prop-types';
+import { BRAND } from '../brand';
 import {
     LayoutDashboard, Receipt, Clock, Package,
     Settings, ChevronLeft, X, Users, Wallet
@@ -6,7 +7,6 @@ import {
 import { useShop } from '../context/ShopContext';
 import { useAuth } from '../context/AuthContext';
 import { cn } from '../utils/cn';
-import XyberixLogo from '../assets/xyberixcorelogo.png';
 
 const STAFF_NAV = [
     { id: 'dashboard', label: 'Dashboard',     icon: LayoutDashboard },
@@ -109,12 +109,7 @@ NavItem.propTypes = {
 };
 
 const BrandLogo = ({ isAdmin, settings, collapsed, initial }) => {
-    if (isAdmin) {
-        return (
-            <img src={XyberixLogo} alt="Xyberix Core"
-                className={cn('object-cover flex-shrink-0 transition-all duration-300 rounded-xl', collapsed ? 'h-10 w-10' : 'h-16 w-16')} />
-        );
-    }
+    void isAdmin;
     if (settings.logo) {
         return (
             <img src={settings.logo} alt="Logo"
@@ -140,8 +135,8 @@ const Sidebar = ({ activePage, onNavigate, collapsed, setCollapsed, isMobileDraw
     const { isAdmin } = useAuth();
     const pendingCreditsCount = (credits || []).filter(c => c.status === 'pending').length;
     const storeName = settings.storeName || 'My Store';
-    const displayName = isAdmin ? 'Xyberix Core' : storeName;
-    const displaySubtitle = isAdmin ? 'Smart POS System' : 'POS System';
+    const displayName = storeName;
+    const displaySubtitle = isAdmin ? `${BRAND.productName} · Admin` : BRAND.productName;
     const initial = displayName.charAt(0).toUpperCase();
     const navItems = isAdmin ? ADMIN_NAV : STAFF_NAV;
 

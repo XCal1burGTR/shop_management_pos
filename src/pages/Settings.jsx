@@ -203,7 +203,7 @@ const Settings = ({ initialTab = 'store' }) => {
                         <div className="flex-1 grid grid-cols-2 gap-3 min-w-0 content-start">
                             <FormField label="Store Name" required className="col-span-2">
                                 <Input name="storeName" value={formData.storeName || ''} onChange={handleChange}
-                                    placeholder="e.g. Aman Communication" required />
+                                    placeholder="e.g. Sharma General Store" required />
                             </FormField>
                             <FormField label="GSTIN">
                                 <IconInput icon={FileText} name="gstin" value={formData.gstin || ''} maxLength={15}
@@ -269,6 +269,10 @@ const Settings = ({ initialTab = 'store' }) => {
                         <FormField label="Bill Footer Message">
                             <Input name="footerMessage" value={formData.footerMessage || ''} onChange={handleChange}
                                 placeholder="e.g. Thank you for shopping with us!" />
+                        </FormField>
+                        <FormField label="Small print under the footer">
+                            <Input name="softwareCredit" value={formData.softwareCredit ?? ''} onChange={handleChange}
+                                placeholder="Leave empty to print nothing" />
                         </FormField>
                     </div>
                 )}

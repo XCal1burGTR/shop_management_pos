@@ -22,7 +22,7 @@ import { cn } from './utils/cn';
 import { LicenceProvider } from './context/LicenceContext';
 import { LicenceBanner } from './components/licence/LicencePanel';
 import { ForcePasswordChange } from './components/auth/ForcePasswordChange';
-import { on } from './lib/ipc';
+import { on, send, invoke } from './lib/ipc';
 import PropTypes from 'prop-types';
 
 // ── Stat card ────────────────────────────────────────────────────────────────
@@ -683,6 +683,9 @@ class ErrorBoundary extends React.Component {
     static getDerivedStateFromError(error) {
         return { hasError: true, error };
     }
+    componentDidCatch(error, info) {
+        send('log:renderer-error', { message: error?.message, stack: error?.stack, componentStack: info?.componentStack });
+    }
     render() {
         if (this.state.hasError) {
             return (
@@ -691,13 +694,20 @@ class ErrorBoundary extends React.Component {
                         <div className="h-12 w-12 rounded-full bg-rose-100 flex items-center justify-center mx-auto">
                             <AlertTriangle className="h-6 w-6 text-rose-600" />
                         </div>
-                        <h2 className="text-lg font-bold text-slate-900">Something went wrong</h2>
-                        <p className="text-sm text-slate-500">{this.state.error?.message || 'An unexpected error occurred.'}</p>
+                        <h2 className="text-lg font-bold text-slate-900">Something went wrong on this screen</h2>
+                        <p className="text-sm text-slate-500">Your saved bills and products are safe. Reload to carry on. If it happens again, open the problem log and send it to support.</p>
+                        <p className="text-xs text-slate-400 break-words">{this.state.error?.message || 'Unexpected error'}</p>
                         <button
                             onClick={() => globalThis.location.reload()}
                             className="px-4 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700 transition-colors"
                         >
                             Reload App
+                        </button>
+                        <button
+                            onClick={() => invoke('log:open-folder')}
+                            className="block mx-auto text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                        >
+                            Open problem log
                         </button>
                     </div>
                 </div>

@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { HardDriveDownload, FolderOpen, RotateCcw, Save, ShieldCheck, Upload } from 'lucide-react';
+import { HardDriveDownload, FolderOpen, RotateCcw, Save, ShieldCheck, Upload, FileWarning } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Modal, ModalBody, ModalFooter } from '../ui/Modal';
 import { invoke, hasIpc } from '../../lib/ipc';
@@ -109,6 +109,11 @@ export const BackupSettings = () => {
                 )}
             </div>
             {!isAdmin && <p className="text-xs text-slate-500">Only the administrator can restore a backup.</p>}
+
+            <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100">
+                <Button type="button" size="sm" variant="ghost" onClick={() => invoke('log:open-folder')}><FileWarning className="h-3.5 w-3.5" /> Open problem log</Button>
+                <span className="text-xs text-slate-500">If something goes wrong, send the newest file from this folder to support.</span>
+            </div>
 
             <Modal isOpen={!!confirm} onClose={() => setConfirm(null)} title="Restore this backup?" size="sm">
                 {confirm && (

@@ -7,6 +7,7 @@ import { createRequire } from 'module';
 import { createLicenceService } from './licence.js';
 import { openDatabase, createStore, migrateFromJson, backupTo, dailyBackup, listBackups, inspectBackup } from './db.js';
 import { hashPassword, verifyPassword } from './passwords.js';
+import { initLogger, log, logDir } from './logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -23,10 +24,15 @@ const DB_FILE = path.join(DATA_DIR, 'retailos.db');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const LEGACY_JSON = path.join(DATA_DIR, 'config.json');
 
+initLogger(path.join(DATA_DIR, 'logs'));
+process.on('uncaughtException', (e) => log('error', 'main', e));
+process.on('unhandledRejection', (e) => log('error', 'main', e));
+log('info', 'main', `RetailOS ${app.getVersion()} starting (Electron ${process.versions.electron})`);
+
 let db = openDatabase(DB_FILE);
 let store = createStore(db);
 const migration = migrateFromJson(store, LEGACY_JSON);
-if (migration) console.log('[data] migrated config.json:', JSON.stringify(migration));
+if (migration) log(migration.ok ? 'info' : 'error', 'data', 'migrated config.json', migration);
 
 // Keys the renderer may not read or write directly.
 const SECRET_KEYS = new Set(['adminPasswordHash', 'licenceKey', 'trialStartedAt', 'licenceLastSeenAt']);
@@ -34,7 +40,7 @@ const SECRET_KEYS = new Set(['adminPasswordHash', 'licenceKey', 'trialStartedAt'
 const sanitizeUser = (u) => { if (!u) return u; const { passwordHash, password, ...rest } = u; void passwordHash; void password; return rest; };
 
 const runDailyBackup = () => {
-    try { const f = dailyBackup(db, BACKUP_DIR); if (f) console.log('[backup] daily backup', f); } catch (e) { console.error('[backup] failed', e); }
+    try { const f = dailyBackup(db, BACKUP_DIR); if (f) log('info', 'backup', `daily backup ${f}`); } catch (e) { log('error', 'backup', e); }
 };
 
 let mainWindow;
@@ -54,6 +60,12 @@ const createWindow = () => {
         },
         autoHideMenuBar: true,
     });
+
+    mainWindow.webContents.on('render-process-gone', (e, details) => {
+        log('error', 'renderer', `screen process stopped: ${details.reason}`, details);
+        if (details.reason !== 'clean-exit') setTimeout(() => mainWindow?.reload(), 500);
+    });
+    mainWindow.on('unresponsive', () => log('error', 'renderer', 'window not responding'));
 
     // Never open other windows or navigate away from the app.
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -96,7 +108,7 @@ ipcMain.on('save-data', (event, key, value) => {
         }
         store.set(key, value);
     } catch (e) {
-        console.error('[data] save failed', key, e);
+        log('error', 'data', `save failed for ${key}`, e);
         event.sender.send('data:save-error', { key, message: e.message });
     }
 });
@@ -173,6 +185,16 @@ ipcMain.handle('auth:set-password', (event, userId, newPassword, currentPassword
     store.set('users', users.map((u) => (u === user ? { ...u, passwordHash: hashPassword(newPassword) } : u)));
     return { success: true };
 });
+
+// ── Error log ───────────────────────────────────────────────────────────────
+ipcMain.on('log:renderer-error', (event, payload) => {
+    log('error', 'screen', payload?.message || 'unknown error', payload?.stack || payload?.componentStack || '');
+});
+ipcMain.handle('log:open-folder', async () => {
+    const err = await shell.openPath(logDir());
+    return err ? { ok: false, error: err } : { ok: true };
+});
+app.on('child-process-gone', (e, details) => log('error', 'main', `helper process stopped: ${details.type} ${details.reason}`));
 
 // ── Backups ─────────────────────────────────────────────────────────────────
 ipcMain.handle('backup:list', () => listBackups(BACKUP_DIR));
