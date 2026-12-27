@@ -15,8 +15,11 @@ import {
 } from 'lucide-react';
 import PropTypes from 'prop-types';
 import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
+import { Invoice } from '../components/receipt/Invoice';
+import { gstinError, stateCodeFromGstin, INDIAN_STATES } from '../lib/gst';
 
-const { ipcRenderer } = globalThis.require('electron');
+import ipcRenderer from '../lib/ipc';
 
 // ── Payment method config ─────────────────────────────────────────────────────
 const PAYMENT_METHODS = [
@@ -26,14 +29,22 @@ const PAYMENT_METHODS = [
 ];
 
 // ── Checkout / Payment Modal ──────────────────────────────────────────────────
-const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
+const EMPTY_CUSTOMER = { name: '', phone: '', address: '', gstin: '', stateCode: '' };
+
+const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode, isComposition }) => {
     const [method, setMethod] = useState('cash');
     const [paid, setPaid] = useState('');
-    const [customer, setCustomer] = useState({ name: '', phone: '', address: '' });
+    const [customer, setCustomer] = useState(EMPTY_CUSTOMER);
+    const [showGst, setShowGst] = useState(false);
+    const [gstinTouched, setGstinTouched] = useState(false);
 
     useEffect(() => {
-        if (isOpen) { setMethod('cash'); setPaid(''); setCustomer({ name: '', phone: '', address: '' }); }
+        if (isOpen) { setMethod('cash'); setPaid(''); setCustomer(EMPTY_CUSTOMER); setShowGst(false); setGstinTouched(false); }
     }, [isOpen]);
+
+    const gstinMsg = customer.gstin.trim() ? gstinError(customer.gstin) : '';
+    const placeOfSupply = stateCodeFromGstin(customer.gstin) || customer.stateCode || sellerStateCode || '';
+    const isInterState = Boolean(!isComposition && sellerStateCode && placeOfSupply && placeOfSupply !== sellerStateCode);
 
     const paidNum = Number.parseFloat(paid) || 0;
     // UPI/Card with empty input → treat as full payment
@@ -42,7 +53,9 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
     const pendingAmount = paid !== '' && effectivePaid < finalTotal ? finalTotal - effectivePaid : 0;
     const isCreditSale = pendingAmount > 0;
     let isValid;
-    if (isCreditSale) {
+    if (gstinMsg) {
+        isValid = false;
+    } else if (isCreditSale) {
         isValid = customer.name.trim() !== '';
     } else if (method === 'cash') {
         isValid = effectivePaid >= finalTotal;
@@ -53,7 +66,6 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
     const handleMethodChange = (m) => {
         setMethod(m);
         setPaid('');
-        setCustomer({ name: '', phone: '', address: '' });
     };
 
     const handleConfirm = () => {
@@ -65,8 +77,12 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
             isCreditSale,
             creditCustomer: isCreditSale ? customer : null,
             pendingAmount: isCreditSale ? pendingAmount : 0,
+            buyer: (customer.name || customer.phone || customer.gstin)
+                ? { name: customer.name.trim(), phone: customer.phone.trim(), address: customer.address.trim(), gstin: customer.gstin.trim().toUpperCase() }
+                : null,
+            placeOfSupply,
         });
-        setMethod('cash'); setPaid(''); setCustomer({ name: '', phone: '', address: '' });
+        setMethod('cash'); setPaid(''); setCustomer(EMPTY_CUSTOMER);
     };
 
     const exactAmt = String(finalTotal.toFixed(2));
@@ -175,6 +191,41 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
                             </div>
                         </div>
                     )}
+
+                    {/* Business customer (B2B) — GSTIN and place of supply */}
+                    {!isComposition && (
+                        <div className="rounded-xl border border-slate-200">
+                            <button type="button" onClick={() => setShowGst(v => !v)}
+                                className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-semibold text-slate-600">
+                                <span>Business customer? Add GSTIN</span>
+                                <span className="text-slate-400">{showGst ? 'Hide' : 'Add'}</span>
+                            </button>
+                            {showGst && (
+                                <div className="px-3 pb-3 space-y-2">
+                                    {!isCreditSale && (
+                                        <Input placeholder="Customer or business name" value={customer.name}
+                                            onChange={e => setCustomer(p => ({ ...p, name: e.target.value }))} className="h-9" />
+                                    )}
+                                    <div>
+                                        <Input placeholder="GSTIN, e.g. 21ABCDE1234F1Z5" value={customer.gstin} maxLength={15}
+                                            aria-invalid={Boolean(gstinTouched && gstinMsg)}
+                                            onChange={e => { setGstinTouched(true); setCustomer(p => ({ ...p, gstin: e.target.value.toUpperCase().replaceAll(' ', '') })); }}
+                                            className={cn('h-9 uppercase', gstinTouched && gstinMsg && 'border-rose-300 focus:border-rose-400')} />
+                                        {gstinTouched && gstinMsg && <p className="text-[11px] text-rose-600 mt-1">{gstinMsg}</p>}
+                                    </div>
+                                    {!stateCodeFromGstin(customer.gstin) && (
+                                        <Select value={customer.stateCode} onChange={e => setCustomer(p => ({ ...p, stateCode: e.target.value }))} className="h-9 text-xs">
+                                            <option value="">Place of supply: same state as shop</option>
+                                            {Object.entries(INDIAN_STATES).map(([code, name]) => <option key={code} value={code}>{name} ({code})</option>)}
+                                        </Select>
+                                    )}
+                                    <p className="text-[11px] text-slate-500">
+                                        {isInterState ? 'Other state: this bill will charge IGST.' : 'Same state: this bill will charge CGST + SGST.'}
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
             </ModalBody>
             <ModalFooter>
@@ -192,6 +243,8 @@ PaymentModal.propTypes = {
     onClose: PropTypes.func.isRequired,
     finalTotal: PropTypes.number.isRequired,
     onConfirm: PropTypes.func.isRequired,
+    sellerStateCode: PropTypes.string,
+    isComposition: PropTypes.bool,
 };
 
 // ── Main POS Component ────────────────────────────────────────────────────────
@@ -199,9 +252,11 @@ const POS = () => {
     const {
         inventory, cart, settings,
         addToCart, removeFromCart, updateCartQuantity,
-        updateCartPrice, clearCart, processSale, getNextInvoiceId, addCredit
+        updateCartPrice, clearCart, processSale, getNextInvoiceId, addCredit,
+        buildInvoice, getSellerStateCode
     } = useShop();
     const { toast } = useToast();
+    const { currentUser } = useAuth();
 
     const [searchTerm, setSearchTerm] = useState('');
     const [discountType, setDiscountType] = useState('percent');
@@ -320,52 +375,39 @@ const POS = () => {
         setActiveProduct(null);
     };
 
-    const calculateTotals = () => {
-        let subtotal = 0, totalGst = 0;
-        cart.forEach(item => {
-            const t = item.price * item.quantity;
-            subtotal += t;
-            totalGst += (t * (item.gstRate || 0)) / 100;
-        });
-        const grossTotal = subtotal + totalGst;
-        const discountAmount = discountType === 'percent'
-            ? (grossTotal * (Number.parseFloat(discountValue) || 0)) / 100
-            : Number.parseFloat(discountValue) || 0;
-        return { subtotal, totalGst, grossTotal, discountAmount, finalTotal: Math.max(0, grossTotal - discountAmount) };
-    };
-
-    const { subtotal, totalGst, grossTotal, discountAmount, finalTotal } = calculateTotals();
+    // Live bill: same maths as the saved invoice (discount before tax, MRP option, round-off).
+    const discount = { type: discountType, value: Number.parseFloat(discountValue) || 0 };
+    const liveInvoice = buildInvoice(cart, discount);
+    const totals = liveInvoice.totals;
+    const finalTotal = totals.grandTotal;
+    const isComposition = liveInvoice.scheme === 'composition';
 
     const handlePaymentConfirm = (paymentInfo) => {
         if (cart.length === 0) return;
 
         const invoiceId = getNextInvoiceId();
-        const now = new Date();
-        const orderDetails = {
-            id: invoiceId,
-            date: now.toLocaleDateString(),
-            time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            items: [...cart],
-            totals: { subtotal, totalGst, grossTotal, discountAmount, finalTotal },
-            paymentMethod: paymentInfo.method,
-            tenderedAmount: paymentInfo.tenderedAmount,
-            changeGiven: paymentInfo.changeGiven,
-        };
-        setPrintData(orderDetails);
-        processSale(cart, { type: discountType, value: discountValue, amount: discountAmount }, paymentInfo, invoiceId);
+        const cashier = currentUser ? { id: currentUser.id, username: currentUser.username, name: currentUser.name || null } : null;
+        const buyer = paymentInfo.buyer || (paymentInfo.creditCustomer ? {
+            name: paymentInfo.creditCustomer.name, phone: paymentInfo.creditCustomer.phone || '',
+            address: paymentInfo.creditCustomer.address || '', gstin: '',
+        } : null);
+        const order = processSale(cart, discount, paymentInfo, invoiceId, {
+            buyer, placeOfSupply: paymentInfo.placeOfSupply || '', cashier,
+        });
+        setPrintData(order);
         if (paymentInfo.isCreditSale && paymentInfo.creditCustomer) {
             addCredit({
                 orderId: invoiceId,
                 customerName: paymentInfo.creditCustomer.name,
                 customerPhone: paymentInfo.creditCustomer.phone || '',
                 customerAddress: paymentInfo.creditCustomer.address || '',
-                totalAmount: finalTotal,
+                totalAmount: order.finalTotal,
                 paidAmount: paymentInfo.tenderedAmount || 0,
-                pendingAmount: paymentInfo.pendingAmount,
+                pendingAmount: Math.max(0, order.finalTotal - (paymentInfo.tenderedAmount || 0)),
                 date: new Date().toISOString(),
             });
         }
-        toast({ title: 'Sale completed', type: 'success' });
+        toast({ title: 'Sale completed', description: `Bill ${invoiceId} saved.`, type: 'success' });
         setDiscountValue(0);
         setCartOpen(false);
         setPaymentModalOpen(false);
@@ -557,10 +599,9 @@ const POS = () => {
                         cart={cart}
                         discountType={discountType}
                         discountValue={discountValue}
-                        subtotal={subtotal}
-                        totalGst={totalGst}
-                        discountAmount={discountAmount}
-                        finalTotal={finalTotal}
+                        totals={totals}
+                        interState={liveInvoice.interState}
+                        isComposition={isComposition}
                         onDiscountTypeChange={setDiscountType}
                         onDiscountValueChange={setDiscountValue}
                         onUpdateQty={updateCartQuantity}
@@ -606,10 +647,9 @@ const POS = () => {
                                 cart={cart}
                                 discountType={discountType}
                                 discountValue={discountValue}
-                                subtotal={subtotal}
-                                totalGst={totalGst}
-                                discountAmount={discountAmount}
-                                finalTotal={finalTotal}
+                                totals={totals}
+                                interState={liveInvoice.interState}
+                                isComposition={isComposition}
                                 onDiscountTypeChange={setDiscountType}
                                 onDiscountValueChange={setDiscountValue}
                                 onUpdateQty={updateCartQuantity}
@@ -666,12 +706,14 @@ const POS = () => {
                 onClose={() => setPaymentModalOpen(false)}
                 finalTotal={finalTotal}
                 onConfirm={handlePaymentConfirm}
+                sellerStateCode={getSellerStateCode()}
+                isComposition={isComposition}
             />
 
             {/* ── Thermal Receipt (Print Only) — rendered as portal so print CSS can target it directly ── */}
             {printData && createPortal(
                 <div className="receipt-print-area">
-                    <ThermalReceipt data={printData} settings={settings} />
+                    <Invoice order={printData} settings={settings} />
                 </div>,
                 document.body
             )}
@@ -718,8 +760,7 @@ CartQtyInput.propTypes = {
 
 // ── Cart Panel ────────────────────────────────────────────────────────────────
 const CartPanel = ({
-    cart, discountType, discountValue, subtotal, totalGst,
-    discountAmount, finalTotal,
+    cart, discountType, discountValue, totals, interState, isComposition,
     onDiscountTypeChange, onDiscountValueChange,
     onUpdateQty, onUpdatePrice, onRemove, onClear, onCheckout, toast
 }) => (
@@ -807,20 +848,13 @@ const CartPanel = ({
 
         <div className="p-4 border-t border-slate-100 space-y-3 flex-shrink-0 bg-white">
             <div className="space-y-1.5 text-sm">
-                <div className="flex justify-between text-slate-500">
-                    <span>Subtotal</span>
-                    <span>₹{subtotal.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                    <span>GST</span>
-                    <span>₹{totalGst.toFixed(2)}</span>
-                </div>
                 <div className="flex items-center gap-2 py-1">
                     <Select
                         value={discountType}
                         onChange={e => onDiscountTypeChange(e.target.value)}
                         className="h-8 text-xs px-2 flex-shrink-0"
                         style={{ minWidth: '72px', width: 'auto' }}
+                        aria-label="Discount type"
                     >
                         <option value="percent">Disc %</option>
                         <option value="amount">Disc ₹</option>
@@ -832,23 +866,41 @@ const CartPanel = ({
                         onChange={e => onDiscountValueChange(e.target.value)}
                         placeholder="0"
                         min="0"
+                        aria-label="Discount"
                     />
                 </div>
-                {discountAmount > 0 && (
+                {Number.parseFloat(discountValue) > 0 && discountType === 'percent' && Number.parseFloat(discountValue) > 100 && (
+                    <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">Discount can’t be more than 100%. Capped at 100%.</p>
+                )}
+                {discountType === 'amount' && Number.parseFloat(discountValue) > totals.preDiscountTotal && cart.length > 0 && (
+                    <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">Discount is more than the bill. Capped at ₹{totals.preDiscountTotal.toFixed(2)}.</p>
+                )}
+                {totals.discountAmount > 0 && (
                     <div className="flex justify-between text-emerald-600 font-medium">
                         <span>Discount</span>
-                        <span>−₹{discountAmount.toFixed(2)}</span>
+                        <span>−₹{totals.discountAmount.toFixed(2)}</span>
                     </div>
                 )}
-                {discountAmount > 0 && discountAmount > (subtotal + totalGst) && (
-                    <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
-                        Discount exceeds total — capped at ₹{(subtotal + totalGst).toFixed(2)}
-                    </p>
+                <div className="flex justify-between text-slate-500">
+                    <span>Taxable value</span>
+                    <span>₹{totals.taxableValue.toFixed(2)}</span>
+                </div>
+                {!isComposition && (
+                    <div className="flex justify-between text-slate-500">
+                        <span>{interState ? 'IGST' : 'GST (CGST + SGST)'}</span>
+                        <span>₹{totals.totalTax.toFixed(2)}</span>
+                    </div>
+                )}
+                {totals.roundOff !== 0 && (
+                    <div className="flex justify-between text-slate-400 text-xs">
+                        <span>Round off</span>
+                        <span>{totals.roundOff > 0 ? '+' : '−'}₹{Math.abs(totals.roundOff).toFixed(2)}</span>
+                    </div>
                 )}
             </div>
             <div className="flex justify-between items-center pt-2 border-t border-slate-100">
                 <span className="text-sm text-slate-500">Total</span>
-                <span className="text-2xl font-bold text-indigo-700">₹{finalTotal.toFixed(2)}</span>
+                <span className="text-2xl font-bold text-indigo-700">₹{totals.grandTotal.toFixed(2)}</span>
             </div>
             <Button
                 onClick={onCheckout}
@@ -866,10 +918,9 @@ CartPanel.propTypes = {
     cart: PropTypes.array.isRequired,
     discountType: PropTypes.string.isRequired,
     discountValue: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
-    subtotal: PropTypes.number.isRequired,
-    totalGst: PropTypes.number.isRequired,
-    discountAmount: PropTypes.number.isRequired,
-    finalTotal: PropTypes.number.isRequired,
+    totals: PropTypes.object.isRequired,
+    interState: PropTypes.bool,
+    isComposition: PropTypes.bool,
     onDiscountTypeChange: PropTypes.func.isRequired,
     onDiscountValueChange: PropTypes.func.isRequired,
     onUpdateQty: PropTypes.func.isRequired,
@@ -878,210 +929,6 @@ CartPanel.propTypes = {
     onClear: PropTypes.func.isRequired,
     onCheckout: PropTypes.func.isRequired,
     toast: PropTypes.func.isRequired,
-};
-
-// ── A4 Invoice (print-only) ───────────────────────────────────────────────────
-export const ThermalReceipt = ({ data, settings }) => {
-    const payLabel = { cash: 'Cash', upi: 'UPI', card: 'Card' }[data.paymentMethod] || 'Cash';
-
-    // Per-item tax breakdown
-    const itemRows = data.items.map(item => {
-        const taxableAmt = item.price * item.quantity;
-        const gstRate = Number.parseFloat(item.gstRate) || 0;
-        const cgstRate = gstRate / 2;
-        const sgstRate = gstRate / 2;
-        const cgstAmt = taxableAmt * cgstRate / 100;
-        const sgstAmt = taxableAmt * sgstRate / 100;
-        const lineTotal = taxableAmt + cgstAmt + sgstAmt;
-        const baseName = item.name.split('(')[0].trim();
-        const variantPart = item.name.includes('(') ? item.name.split('(')[1]?.replace(')', '') : null;
-        return { ...item, baseName, variantPart, taxableAmt, gstRate, cgstRate, sgstRate, cgstAmt, sgstAmt, lineTotal };
-    });
-
-    const totalCgst = data.totals.totalGst / 2;
-    const totalSgst = data.totals.totalGst / 2;
-
-    const S = {
-        page: { fontFamily: 'Arial, Helvetica, sans-serif', fontSize: '12px', color: '#111', lineHeight: '1.4', padding: '0' },
-        header: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '16px', paddingBottom: '16px', borderBottom: '2px solid #1e1e2e' },
-        logoWrap: { display: 'flex', alignItems: 'center', gap: '14px' },
-        storeName: { fontSize: '20px', fontWeight: '800', letterSpacing: '-0.3px', color: '#1e1e2e', margin: '0 0 2px' },
-        storeSub: { fontSize: '11px', color: '#555', margin: '1px 0' },
-        invoiceLabel: { textAlign: 'right' },
-        invoiceTitle: { fontSize: '22px', fontWeight: '800', color: '#4f46e5', letterSpacing: '1px', margin: '0 0 6px' },
-        invoiceMeta: { fontSize: '11px', color: '#444', margin: '2px 0' },
-        sectionDivider: { border: 'none', borderTop: '1px solid #e2e8f0', margin: '12px 0' },
-        table: { width: '100%', borderCollapse: 'collapse', fontSize: '11px', marginBottom: '12px' },
-        th: { background: '#1e1e2e', color: '#fff', padding: '6px 8px', textAlign: 'left', fontWeight: '700', fontSize: '10px', letterSpacing: '0.4px', textTransform: 'uppercase' },
-        thRight: { background: '#1e1e2e', color: '#fff', padding: '6px 8px', textAlign: 'right', fontWeight: '700', fontSize: '10px', letterSpacing: '0.4px', textTransform: 'uppercase' },
-        td: { padding: '6px 8px', verticalAlign: 'top', borderBottom: '1px solid #f1f5f9' },
-        tdRight: { padding: '6px 8px', verticalAlign: 'top', borderBottom: '1px solid #f1f5f9', textAlign: 'right' },
-        tdCenter: { padding: '6px 8px', verticalAlign: 'top', borderBottom: '1px solid #f1f5f9', textAlign: 'center' },
-        summaryRow: { display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '3px 0', color: '#444' },
-        summaryLabel: { color: '#666' },
-        totalBox: { background: '#1e1e2e', color: '#fff', borderRadius: '6px', padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' },
-        totalLabel: { fontSize: '14px', fontWeight: '700', letterSpacing: '0.5px' },
-        totalValue: { fontSize: '20px', fontWeight: '800' },
-        payBox: { border: '1px solid #e2e8f0', borderRadius: '6px', padding: '10px 14px', marginTop: '12px', fontSize: '11px', background: '#f8fafc' },
-        footer: { marginTop: '20px', paddingTop: '12px', borderTop: '1px solid #e2e8f0', textAlign: 'center', fontSize: '11px', color: '#666' },
-        generated: { fontSize: '10px', color: '#999', textAlign: 'right', marginBottom: '12px' },
-    };
-
-    return (
-        <div style={S.page}>
-            {/* ── Header ── */}
-            <div style={S.header}>
-                <div style={S.logoWrap}>
-                    {settings.logo && (
-                        <img src={settings.logo} alt="Logo" style={{ height: '64px', width: '64px', objectFit: 'contain', borderRadius: '6px' }} />
-                    )}
-                    <div>
-                        <p style={S.storeName}>{settings.storeName || 'My Store'}</p>
-                        {settings.address && <p style={S.storeSub}>{settings.address}</p>}
-                        {(settings.phone || settings.email) && (
-                            <p style={S.storeSub}>
-                                {settings.phone && `Tel: ${settings.phone}`}
-                                {settings.phone && settings.email && '  |  '}
-                                {settings.email}
-                            </p>
-                        )}
-                        {settings.gstin && <p style={{ ...S.storeSub, fontWeight: '600', marginTop: '4px' }}>GSTIN: {settings.gstin}</p>}
-                    </div>
-                </div>
-                <div style={S.invoiceLabel}>
-                    <p style={S.invoiceTitle}>TAX INVOICE</p>
-                    <p style={S.invoiceMeta}><b>Invoice #:</b> {data.id}</p>
-                </div>
-            </div>
-
-            {/* ── Items Table ── */}
-            <table style={S.table}>
-                <thead>
-                    <tr>
-                        <th style={{ ...S.th, width: '4%' }}>#</th>
-                        <th style={{ ...S.th, width: '30%' }}>Description</th>
-                        <th style={{ ...S.th, width: '10%' }}>HSN</th>
-                        <th style={{ ...S.thRight, width: '6%' }}>Qty</th>
-                        <th style={{ ...S.thRight, width: '11%' }}>Unit Price</th>
-                        <th style={{ ...S.thRight, width: '11%' }}>Taxable Amt</th>
-                        <th style={{ ...S.thRight, width: '9%' }}>CGST</th>
-                        <th style={{ ...S.thRight, width: '9%' }}>SGST</th>
-                        <th style={{ ...S.thRight, width: '10%' }}>Total</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {itemRows.map((item, i) => (
-                        <tr key={`${item.id}-${i}`} style={{ background: i % 2 === 0 ? '#fff' : '#f8fafc' }}>
-                            <td style={S.tdCenter}>{i + 1}</td>
-                            <td style={S.td}>
-                                <div style={{ fontWeight: '600' }}>{item.baseName}</div>
-                                {item.variantPart && <div style={{ fontSize: '10px', color: '#666' }}>{item.variantPart}</div>}
-                            </td>
-                            <td style={{ ...S.td, fontSize: '10px', color: '#555' }}>{item.hsnCode || '—'}</td>
-                            <td style={S.tdRight}>{item.quantity}</td>
-                            <td style={S.tdRight}>₹{Number(item.price).toFixed(2)}</td>
-                            <td style={S.tdRight}>₹{item.taxableAmt.toFixed(2)}</td>
-                            <td style={S.tdRight}>
-                                <div>₹{item.cgstAmt.toFixed(2)}</div>
-                                {item.cgstRate > 0 && <div style={{ fontSize: '9px', color: '#888' }}>{item.cgstRate}%</div>}
-                            </td>
-                            <td style={S.tdRight}>
-                                <div>₹{item.sgstAmt.toFixed(2)}</div>
-                                {item.sgstRate > 0 && <div style={{ fontSize: '9px', color: '#888' }}>{item.sgstRate}%</div>}
-                            </td>
-                            <td style={{ ...S.tdRight, fontWeight: '700' }}>₹{item.lineTotal.toFixed(2)}</td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
-
-            {/* ── Summary ── */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <div style={{ width: '280px' }}>
-                    <div style={S.summaryRow}>
-                        <span style={S.summaryLabel}>Subtotal (Taxable)</span>
-                        <span>₹{data.totals.subtotal.toFixed(2)}</span>
-                    </div>
-                    {data.totals.totalGst > 0 && (
-                        <>
-                            <div style={S.summaryRow}>
-                                <span style={S.summaryLabel}>CGST</span>
-                                <span>₹{totalCgst.toFixed(2)}</span>
-                            </div>
-                            <div style={S.summaryRow}>
-                                <span style={S.summaryLabel}>SGST</span>
-                                <span>₹{totalSgst.toFixed(2)}</span>
-                            </div>
-                        </>
-                    )}
-                    {data.totals.discountAmount > 0 && (
-                        <div style={{ ...S.summaryRow, color: '#16a34a' }}>
-                            <span>Discount</span>
-                            <span>−₹{data.totals.discountAmount.toFixed(2)}</span>
-                        </div>
-                    )}
-                    <div style={S.totalBox}>
-                        <span style={S.totalLabel}>GRAND TOTAL</span>
-                        <span style={S.totalValue}>₹{data.totals.finalTotal.toFixed(2)}</span>
-                    </div>
-                </div>
-            </div>
-
-            {/* ── Payment details ── */}
-            <div style={S.payBox}>
-                <span style={{ fontWeight: '600' }}>Payment Mode: {payLabel}</span>
-                {data.tenderedAmount != null && (
-                    <span style={{ marginLeft: '20px' }}>Cash Tendered: ₹{data.tenderedAmount.toFixed(2)}</span>
-                )}
-                {data.changeGiven != null && data.changeGiven > 0 && (
-                    <span style={{ marginLeft: '20px', color: '#16a34a', fontWeight: '600' }}>
-                        Change Returned: ₹{data.changeGiven.toFixed(2)}
-                    </span>
-                )}
-            </div>
-
-            {/* ── Generated info ── */}
-            <div style={{ fontSize: '10px', color: '#777', marginTop: '10px', paddingTop: '8px', borderTop: '1px dashed #e2e8f0' }}>
-                <div>Generated on: {data.date} {data.time}</div>
-                <div>Generated by: {settings.storeName || 'My Store'}</div>
-            </div>
-
-            {/* ── Footer ── */}
-            <div style={S.footer}>
-                <p style={{ fontWeight: '700', fontSize: '13px', marginBottom: '4px' }}>
-                    {settings.footerMessage || 'Thank you for your business!'}
-                </p>
-                <p style={{ color: '#aaa', fontSize: '10px' }}>Software by Xyberix</p>
-            </div>
-        </div>
-    );
-};
-
-ThermalReceipt.propTypes = {
-    data: PropTypes.shape({
-        id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-        date: PropTypes.string,
-        time: PropTypes.string,
-        items: PropTypes.array.isRequired,
-        totals: PropTypes.shape({
-            subtotal: PropTypes.number,
-            totalGst: PropTypes.number,
-            discountAmount: PropTypes.number,
-            finalTotal: PropTypes.number,
-        }).isRequired,
-        paymentMethod: PropTypes.string,
-        tenderedAmount: PropTypes.number,
-        changeGiven: PropTypes.number,
-    }).isRequired,
-    settings: PropTypes.shape({
-        storeName: PropTypes.string,
-        address: PropTypes.string,
-        phone: PropTypes.string,
-        email: PropTypes.string,
-        gstin: PropTypes.string,
-        logo: PropTypes.string,
-        footerMessage: PropTypes.string,
-    }).isRequired,
 };
 
 export default POS;

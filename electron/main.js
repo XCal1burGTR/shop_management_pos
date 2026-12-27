@@ -5,7 +5,9 @@ import os from 'os';
 import { fileURLToPath } from 'url';
 import Store from 'electron-store';
 
-const store = new Store({ cwd: 'C:\\ProgramData\\pos_data' });
+// POS_DATA_DIR lets tests and support staff point the app at another data folder.
+const DATA_DIR = process.env.POS_DATA_DIR || 'C:\\ProgramData\\pos_data';
+const store = new Store({ cwd: DATA_DIR });
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);

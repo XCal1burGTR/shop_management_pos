@@ -70,7 +70,7 @@ export const isValidHsn = (code) => hsnError(code) === '';
  * Work out a full invoice.
  * @param {object}  p
  * @param {Array}   p.items  [{ price, quantity, gstRate, hsnCode?, ...anything }]
- * @param {object}  [p.discount] { type: 'percent'|'flat', value }
+ * @param {object}  [p.discount] { type: 'percent'|'flat'|'amount', value }  ('amount' = 'flat')
  *                    percent: % off every line. flat: rupees off what the customer pays.
  *                    Either way the taxable value drops and GST is recomputed on it.
  * @param {boolean} [p.pricesIncludeGst=false] true = prices are MRP-style, tax inside.
@@ -109,7 +109,7 @@ export const computeInvoice = ({
     let factor = 1;
     const dValue = Math.max(0, Number(discount?.value) || 0);
     if (dValue > 0 && preDiscountTotal > 0) {
-        if (discount.type === 'flat') factor = 1 - Math.min(dValue, preDiscountTotal) / preDiscountTotal;
+        if (discount.type === 'flat' || discount.type === 'amount') factor = 1 - Math.min(dValue, preDiscountTotal) / preDiscountTotal;
         else factor = 1 - Math.min(dValue, 100) / 100;
     }
 

@@ -1,0 +1,195 @@
+import PropTypes from 'prop-types';
+import { toReceiptModel, stateLabel } from '../../lib/receipt';
+
+// Printed with inline styles only: the HTML is copied into a separate print window,
+// so Tailwind classes would not reach it.
+
+const rs = (n) => `₹${(Number(n) || 0).toFixed(2)}`;
+const PAY_LABEL = { cash: 'Cash', upi: 'UPI', card: 'Card' };
+
+const S = {
+    page: { fontFamily: 'Arial, Helvetica, sans-serif', fontSize: '12px', color: '#111', lineHeight: '1.4' },
+    header: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px', marginBottom: '14px', paddingBottom: '14px', borderBottom: '2px solid #1e1e2e' },
+    storeName: { fontSize: '20px', fontWeight: '800', color: '#1e1e2e', margin: '0 0 2px' },
+    sub: { fontSize: '11px', color: '#555', margin: '1px 0' },
+    title: { fontSize: '20px', fontWeight: '800', color: '#4f46e5', letterSpacing: '1px', margin: '0 0 6px', textAlign: 'right' },
+    meta: { fontSize: '11px', color: '#444', margin: '2px 0', textAlign: 'right' },
+    party: { display: 'flex', gap: '16px', marginBottom: '12px', fontSize: '11px' },
+    partyBox: { flex: 1, border: '1px solid #e2e8f0', borderRadius: '6px', padding: '8px 10px' },
+    partyLabel: { fontSize: '9px', fontWeight: '700', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '3px' },
+    table: { width: '100%', borderCollapse: 'collapse', fontSize: '11px', marginBottom: '12px' },
+    th: { background: '#1e1e2e', color: '#fff', padding: '6px 6px', textAlign: 'left', fontWeight: '700', fontSize: '10px', textTransform: 'uppercase' },
+    thR: { background: '#1e1e2e', color: '#fff', padding: '6px 6px', textAlign: 'right', fontWeight: '700', fontSize: '10px', textTransform: 'uppercase' },
+    td: { padding: '6px', verticalAlign: 'top', borderBottom: '1px solid #f1f5f9' },
+    tdR: { padding: '6px', verticalAlign: 'top', borderBottom: '1px solid #f1f5f9', textAlign: 'right' },
+    row: { display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '3px 0', color: '#444' },
+    totalBox: { background: '#1e1e2e', color: '#fff', borderRadius: '6px', padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' },
+    box: { border: '1px solid #e2e8f0', borderRadius: '6px', padding: '8px 12px', marginTop: '12px', fontSize: '11px', background: '#f8fafc' },
+    footer: { marginTop: '18px', paddingTop: '10px', borderTop: '1px solid #e2e8f0', textAlign: 'center', fontSize: '11px', color: '#666' },
+};
+
+export const A4Invoice = ({ m, settings }) => {
+    const showTax = !m.isComposition;
+    const taxCols = showTax ? (m.interState ? ['IGST'] : ['CGST', 'SGST']) : [];
+    return (
+        <div style={S.page}>
+            <div style={S.header}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    {settings.logo && <img src={settings.logo} alt="" style={{ height: '60px', width: '60px', objectFit: 'contain' }} />}
+                    <div>
+                        <p style={S.storeName}>{settings.storeName || 'My Store'}</p>
+                        {settings.address && <p style={S.sub}>{settings.address}</p>}
+                        {(settings.phone || settings.email) && (
+                            <p style={S.sub}>{[settings.phone && `Tel: ${settings.phone}`, settings.email].filter(Boolean).join('  |  ')}</p>
+                        )}
+                        {settings.gstin && <p style={{ ...S.sub, fontWeight: '700' }}>GSTIN: {settings.gstin}</p>}
+                        {settings.drugLicenceNo && <p style={S.sub}>Drug Lic. No: {settings.drugLicenceNo}</p>}
+                    </div>
+                </div>
+                <div>
+                    <p style={S.title}>{m.title}</p>
+                    <p style={S.meta}><b>Invoice #:</b> {m.id}</p>
+                    <p style={S.meta}><b>Date:</b> {m.date} {m.time}</p>
+                    {m.placeOfSupply && <p style={S.meta}><b>Place of supply:</b> {stateLabel(m.placeOfSupply)}</p>}
+                    {m.status === 'cancelled' && <p style={{ ...S.meta, color: '#dc2626', fontWeight: '700' }}>CANCELLED</p>}
+                </div>
+            </div>
+
+            {m.buyer && (m.buyer.name || m.buyer.gstin || m.buyer.phone) && (
+                <div style={S.party}>
+                    <div style={S.partyBox}>
+                        <div style={S.partyLabel}>Bill to</div>
+                        {m.buyer.name && <div style={{ fontWeight: '700' }}>{m.buyer.name}</div>}
+                        {m.buyer.address && <div>{m.buyer.address}</div>}
+                        {m.buyer.phone && <div>Ph: {m.buyer.phone}</div>}
+                        {m.buyer.gstin && <div><b>GSTIN:</b> {m.buyer.gstin}</div>}
+                        {m.buyer.patientName && <div>Patient: {m.buyer.patientName}</div>}
+                        {m.buyer.doctorName && <div>Doctor: {m.buyer.doctorName}</div>}
+                    </div>
+                </div>
+            )}
+
+            <table style={S.table}>
+                <thead>
+                    <tr>
+                        <th style={S.th}>#</th>
+                        <th style={S.th}>Description</th>
+                        <th style={S.th}>HSN</th>
+                        <th style={S.thR}>Qty</th>
+                        <th style={S.thR}>Rate</th>
+                        <th style={S.thR}>Taxable</th>
+                        {taxCols.map((c) => <th key={c} style={S.thR}>{c}</th>)}
+                        <th style={S.thR}>Total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {m.lines.map((l, i) => (
+                        <tr key={`${l.id}-${i}`}>
+                            <td style={S.td}>{i + 1}</td>
+                            <td style={S.td}>
+                                <div style={{ fontWeight: '600' }}>{l.baseName}</div>
+                                {l.variantPart && <div style={{ fontSize: '10px', color: '#666' }}>{l.variantPart}</div>}
+                                {l.batchNo && <div style={{ fontSize: '10px', color: '#666' }}>Batch {l.batchNo}{l.expiryDate ? ` · Exp ${l.expiryDate}` : ''}</div>}
+                                {l.serialNo && <div style={{ fontSize: '10px', color: '#666' }}>S/N {l.serialNo}</div>}
+                            </td>
+                            <td style={{ ...S.td, fontSize: '10px', color: '#555' }}>{l.hsnCode || '—'}</td>
+                            <td style={S.tdR}>{l.quantity}{l.unit && l.unit !== 'pcs' ? ` ${l.unit}` : ''}</td>
+                            <td style={S.tdR}>{rs(l.price)}</td>
+                            <td style={S.tdR}>{rs(l.taxableValue)}</td>
+                            {m.interState && showTax && <td style={S.tdR}>{rs(l.igst)}<div style={{ fontSize: '9px', color: '#888' }}>{l.igstRate}%</div></td>}
+                            {!m.interState && showTax && <td style={S.tdR}>{rs(l.cgst)}<div style={{ fontSize: '9px', color: '#888' }}>{l.cgstRate}%</div></td>}
+                            {!m.interState && showTax && <td style={S.tdR}>{rs(l.sgst)}<div style={{ fontSize: '9px', color: '#888' }}>{l.sgstRate}%</div></td>}
+                            <td style={{ ...S.tdR, fontWeight: '700' }}>{rs(l.lineTotal)}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <div style={{ width: '290px', maxWidth: '100%' }}>
+                    {m.totals.discountAmount > 0 && (
+                        <div style={{ ...S.row, color: '#16a34a' }}><span>Discount (included above)</span><span>−{rs(m.totals.discountAmount)}</span></div>
+                    )}
+                    <div style={S.row}><span>Taxable value</span><span>{rs(m.totals.taxableValue)}</span></div>
+                    {showTax && m.interState && <div style={S.row}><span>IGST</span><span>{rs(m.totals.igst)}</span></div>}
+                    {showTax && !m.interState && <div style={S.row}><span>CGST</span><span>{rs(m.totals.cgst)}</span></div>}
+                    {showTax && !m.interState && <div style={S.row}><span>SGST</span><span>{rs(m.totals.sgst)}</span></div>}
+                    {m.totals.roundOff !== 0 && <div style={S.row}><span>Round off</span><span>{m.totals.roundOff > 0 ? '+' : '−'}{rs(Math.abs(m.totals.roundOff))}</span></div>}
+                    <div style={S.totalBox}>
+                        <span style={{ fontSize: '14px', fontWeight: '700' }}>GRAND TOTAL</span>
+                        <span style={{ fontSize: '20px', fontWeight: '800' }}>{rs(m.totals.grandTotal)}</span>
+                    </div>
+                </div>
+            </div>
+
+            {showTax && m.hsnSummary.length > 1 && (
+                <table style={{ ...S.table, marginTop: '12px' }}>
+                    <thead>
+                        <tr>
+                            <th style={S.th}>HSN</th><th style={S.thR}>Rate</th><th style={S.thR}>Taxable</th>
+                            {m.interState ? <th style={S.thR}>IGST</th> : <><th style={S.thR}>CGST</th><th style={S.thR}>SGST</th></>}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {m.hsnSummary.map((r) => (
+                            <tr key={`${r.hsnCode}-${r.gstRate}`}>
+                                <td style={S.td}>{r.hsnCode || '—'}</td>
+                                <td style={S.tdR}>{r.gstRate}%</td>
+                                <td style={S.tdR}>{rs(r.taxableValue)}</td>
+                                {m.interState ? <td style={S.tdR}>{rs(r.igst)}</td> : <><td style={S.tdR}>{rs(r.cgst)}</td><td style={S.tdR}>{rs(r.sgst)}</td></>}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+
+            <div style={S.box}>
+                <b>Payment:</b> {PAY_LABEL[m.paymentMethod] || 'Cash'}
+                {m.tenderedAmount != null && <span style={{ marginLeft: '16px' }}>Tendered: {rs(m.tenderedAmount)}</span>}
+                {m.changeGiven > 0 && <span style={{ marginLeft: '16px' }}>Change: {rs(m.changeGiven)}</span>}
+                {m.cashier && <span style={{ marginLeft: '16px' }}>Billed by: {m.cashier.name || m.cashier.username}</span>}
+            </div>
+
+            {m.isComposition && (
+                <p style={{ fontSize: '10px', color: '#555', marginTop: '8px' }}>
+                    Composition taxable person, not eligible to collect tax on supplies.
+                </p>
+            )}
+            {m.pricesIncludeGst && !m.isComposition && (
+                <p style={{ fontSize: '10px', color: '#555', marginTop: '8px' }}>Prices are inclusive of GST.</p>
+            )}
+            {m.legacy && (
+                <p style={{ fontSize: '10px', color: '#888', marginTop: '8px' }}>Older bill: amounts shown as saved at the time.</p>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '28px', fontSize: '11px', color: '#444' }}>
+                <div style={{ textAlign: 'center' }}>
+                    <div>For {settings.storeName || 'My Store'}</div>
+                    <div style={{ marginTop: '28px', borderTop: '1px solid #999', paddingTop: '2px' }}>Authorised signatory</div>
+                </div>
+            </div>
+
+            <div style={S.footer}>
+                <p style={{ fontWeight: '700', fontSize: '13px', margin: '0 0 4px' }}>{settings.footerMessage || 'Thank you for your business!'}</p>
+                {settings.softwareCredit !== '' && <p style={{ color: '#aaa', fontSize: '10px', margin: 0 }}>{settings.softwareCredit || 'Billing by RetailOS'}</p>}
+            </div>
+        </div>
+    );
+};
+
+A4Invoice.propTypes = { m: PropTypes.object.isRequired, settings: PropTypes.object.isRequired };
+
+/** Prints any saved order. format: 'a4' (default). Thermal formats are added separately. */
+export const Invoice = ({ order, settings, format = 'a4' }) => {
+    const m = toReceiptModel(order);
+    void format;
+    return <A4Invoice m={m} settings={settings} />;
+};
+
+Invoice.propTypes = {
+    order: PropTypes.object.isRequired,
+    settings: PropTypes.object.isRequired,
+    format: PropTypes.oneOf(['a4', '80mm', '58mm']),
+};
+
+export default Invoice;

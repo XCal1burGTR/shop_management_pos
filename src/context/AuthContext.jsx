@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
 import PropTypes from 'prop-types';
 
-const { ipcRenderer } = globalThis.require('electron');
+import ipcRenderer from '../lib/ipc';
 
 const ADMIN_USERNAME = 'Administrator';
 const DEFAULT_ADMIN_PW = 'Password123';

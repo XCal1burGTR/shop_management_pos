@@ -11,6 +11,8 @@ import { useToast } from '../context/ToastContext';
 import { cn } from '../utils/cn';
 import PropTypes from 'prop-types';
 import Cropper from 'react-easy-crop';
+import { gstinError, stateCodeFromGstin, INDIAN_STATES, GST_SCHEME } from '../lib/gst';
+import { Select } from '../components/ui/Select';
 
 const getCroppedImg = async (imageSrc, pixelCrop) => {
     const image = new Image();
@@ -53,6 +55,7 @@ IconInput.propTypes = {
 
 const TABS = [
     { id: 'store',   label: 'Store',   icon: Building },
+    { id: 'gst',     label: 'GST',     icon: FileText },
     { id: 'receipt', label: 'Receipt', icon: Receipt  },
     { id: 'owner',   label: 'Owner',   icon: User     },
     { id: 'danger',  label: 'Danger',  icon: AlertTriangle },
@@ -76,6 +79,11 @@ const Settings = () => {
     useEffect(() => { setFormData(settings); }, [settings]);
 
     const handleChange = (e) => setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
+    const setField = (name, value) => setFormData(prev => ({ ...prev, [name]: value }));
+
+    const gstinMsg = formData.gstin?.trim() ? gstinError(formData.gstin) : '';
+    const gstinState = stateCodeFromGstin(formData.gstin);
+    const stateMismatch = gstinState && formData.stateCode && gstinState !== formData.stateCode;
 
     const handleFileChange = (e) => {
         if (e.target.files?.length > 0) {
@@ -107,6 +115,16 @@ const Settings = () => {
 
     const handleSubmit = (e) => {
         e?.preventDefault?.();
+        if (!formData.storeName?.trim()) {
+            setActiveTab('store');
+            toast({ title: 'Store name is required', description: 'It prints at the top of every bill.', type: 'error' });
+            return;
+        }
+        if (gstinMsg) {
+            setActiveTab('store');
+            toast({ title: 'Check the GSTIN', description: gstinMsg, type: 'error' });
+            return;
+        }
         setIsSaving(true);
         updateSettings(formData);
         setTimeout(() => {
@@ -177,7 +195,9 @@ const Settings = () => {
                                     placeholder="e.g. Aman Communication" required />
                             </FormField>
                             <FormField label="GSTIN">
-                                <IconInput icon={FileText} name="gstin" value={formData.gstin || ''} onChange={handleChange} placeholder="22AAAAA0000A1Z5" />
+                                <IconInput icon={FileText} name="gstin" value={formData.gstin || ''} maxLength={15}
+                                    onChange={e => setField('gstin', e.target.value.toUpperCase().replaceAll(' ', ''))} placeholder="21ABCDE1234F1Z5" />
+                                {gstinMsg && <p className="text-[11px] text-rose-600">{gstinMsg}</p>}
                             </FormField>
                             <FormField label="PAN">
                                 <IconInput icon={FileText} name="pan" value={formData.pan || ''} onChange={handleChange} placeholder="AAAAA0000A" />
@@ -192,6 +212,42 @@ const Settings = () => {
                                 <Input name="address" value={formData.address || ''} onChange={handleChange} placeholder="Shop No, Market, City..." />
                             </FormField>
                         </div>
+                    </div>
+                )}
+
+                {/* GST tab */}
+                {activeTab === 'gst' && (
+                    <div className="max-w-xl space-y-4">
+                        <FormField label="GST registration">
+                            <Select value={formData.gstScheme || GST_SCHEME.REGULAR} onChange={e => setField('gstScheme', e.target.value)}>
+                                <option value={GST_SCHEME.REGULAR}>Regular: tax invoice with GST</option>
+                                <option value={GST_SCHEME.COMPOSITION}>Composition: bill of supply, no GST charged</option>
+                            </Select>
+                        </FormField>
+                        <FormField label="Shop's state (for place of supply)">
+                            <Select value={formData.stateCode || gstinState || ''} onChange={e => setField('stateCode', e.target.value)}>
+                                <option value="">Choose your state</option>
+                                {Object.entries(INDIAN_STATES).map(([code, name]) => <option key={code} value={code}>{name} ({code})</option>)}
+                            </Select>
+                            {stateMismatch && <p className="text-[11px] text-amber-600">Your GSTIN says state {gstinState}. Bills use the state you pick here.</p>}
+                            {!formData.stateCode && !gstinState && <p className="text-[11px] text-slate-500">Without a state, every bill is treated as same-state (CGST + SGST).</p>}
+                        </FormField>
+                        <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 cursor-pointer">
+                            <input type="checkbox" className="mt-0.5" checked={Boolean(formData.pricesIncludeGst)}
+                                onChange={e => setField('pricesIncludeGst', e.target.checked)} />
+                            <span>
+                                <span className="block text-sm font-semibold text-slate-800">Selling prices include GST (MRP style)</span>
+                                <span className="block text-xs text-slate-500">On: the price you enter is what the customer pays, and GST is worked out inside it. Off: GST is added on top.</span>
+                            </span>
+                        </label>
+                        <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 cursor-pointer">
+                            <input type="checkbox" className="mt-0.5" checked={formData.roundOff !== false}
+                                onChange={e => setField('roundOff', e.target.checked)} />
+                            <span>
+                                <span className="block text-sm font-semibold text-slate-800">Round the bill total to the rupee</span>
+                                <span className="block text-xs text-slate-500">The bill shows a round-off line, like most shops.</span>
+                            </span>
+                        </label>
                     </div>
                 )}
 

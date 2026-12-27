@@ -1,31 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import PropTypes from 'prop-types';
+import { hasIpc, invoke as ipcInvoke, send as ipcSend } from '../lib/ipc';
+import { computeInvoice, stateCodeFromGstin, GST_SCHEME } from '../lib/gst';
 
 const ShopContext = createContext();
 
 export const useShop = () => useContext(ShopContext);
 
-const getIpcRenderer = () => {
-    // Strict check: Only enable in real Electron environment
-    if (!navigator.userAgent.includes('Electron')) {
-        return null;
-    }
 
-    try {
-        if (globalThis.require) {
-            const electron = globalThis.require('electron');
-            const ipc = electron.ipcRenderer;
-            if (ipc && typeof ipc.invoke === 'function') {
-                return ipc;
-            }
-        }
-    } catch (e) {
-        console.warn("Electron IPC not available:", e);
-    }
-    return null;
-};
-
-const ipcRenderer = getIpcRenderer();
+const ipcRenderer = hasIpc ? { invoke: ipcInvoke, send: ipcSend } : null;
 
 const calculateVariantTotals = (variants, fallbackCost = 0) => {
     const vals = Object.values(variants || {});
@@ -65,7 +48,12 @@ export const ShopProvider = ({ children }) => {
         ownerName: 'Your Name',
         ownerPhone: '',
         ownerEmail: '',
-        footerMessage: 'Thank you for shopping with us!'
+        footerMessage: 'Thank you for shopping with us!',
+        // GST
+        gstScheme: GST_SCHEME.REGULAR,   // 'regular' | 'composition'
+        stateCode: '',                   // shop's state, for place of supply
+        pricesIncludeGst: false,         // true = MRP-style prices, tax inside
+        roundOff: true,                  // round the grand total to the rupee
     });
 
     const [isLoading, setIsLoading] = useState(true);
@@ -94,7 +82,7 @@ export const ShopProvider = ({ children }) => {
                 ]);
 
                 if (Array.isArray(inv)) setInventory(inv);
-                if (set) setSettings(set);
+                if (set) setSettings(prev => ({ ...prev, ...set }));
                 if (Array.isArray(stkl)) setStockLogs(stkl);
                 setOrders(Array.isArray(ord) ? ord : []);
                 if (Array.isArray(cred)) setCredits(cred);
@@ -597,91 +585,100 @@ export const ShopProvider = ({ children }) => {
 
     // PROCESS SALE (Deduct Stock & Create Order)
     const DEFAULT_DISCOUNT = { type: 'percent', value: 0, amount: 0 };
-    const processSale = (cartItems, discountDetails = DEFAULT_DISCOUNT, paymentInfo = {}, invoiceId = null) => {
+    /** Shop's own state code: the setting, or the first two digits of the GSTIN. */
+    const getSellerStateCode = (s = settings) => s.stateCode || stateCodeFromGstin(s.gstin);
+
+    /** Work out the invoice for a cart with the shop's GST settings. */
+    const buildInvoice = (cartItems, discountDetails = DEFAULT_DISCOUNT, placeOfSupply = '') =>
+        computeInvoice({
+            items: cartItems,
+            discount: discountDetails,
+            pricesIncludeGst: Boolean(settings.pricesIncludeGst),
+            scheme: settings.gstScheme || GST_SCHEME.REGULAR,
+            sellerStateCode: getSellerStateCode(),
+            placeOfSupply,
+            roundOff: settings.roundOff !== false,
+        });
+
+    /**
+     * Record a sale: deduct stock, save the order with its full GST breakdown, clear the cart.
+     * Returns the saved order (used to print the receipt).
+     */
+    const processSale = (cartItems, discountDetails = DEFAULT_DISCOUNT, paymentInfo = {}, invoiceId = null, extra = {}) => {
         const currentInventory = [...inventory];
         const date = new Date().toISOString();
+        const buyer = extra.buyer || null;
+        const invoice = buildInvoice(cartItems, discountDetails, extra.placeOfSupply || '');
 
-        let subtotal = 0;
-        let totalGst = 0;
-
-        // 1. Deduct Stock & Calculate Totals
-        const orderItems = cartItems.map(cartItem => {
-            const productIndex = currentInventory.findIndex(p => p.id === (cartItem.originalId || cartItem.id));
-            if (productIndex === -1) return cartItem; // Should not happen
+        // 1. Deduct stock and capture cost at sale for each line
+        const orderItems = invoice.lines.map(line => {
+            const productIndex = currentInventory.findIndex(p => p.id === (line.originalId || line.id));
+            if (productIndex === -1) return { ...line, itemTotal: line.taxableValue, itemGst: line.totalTax, costAtSale: 0 };
 
             const product = currentInventory[productIndex];
+            let costAtSale = product.avgCostPrice || 0;
 
-            // Calculate Item Totals for Record
-            const itemTotal = cartItem.price * cartItem.quantity;
-            const itemGst = (itemTotal * cartItem.gstRate) / 100;
-            subtotal += itemTotal;
-            totalGst += itemGst;
-
-            // Handle Variant Deduction
-            if (cartItem.variantName && product.variants?.[cartItem.variantName]) {
-                const variant = product.variants[cartItem.variantName];
+            if (line.variantName && product.variants?.[line.variantName]) {
+                const variant = product.variants[line.variantName];
                 const oldQty = typeof variant === 'number' ? variant : variant.quantity;
                 const oldCost = typeof variant === 'number' ? (product.avgCostPrice || 0) : variant.avgCost;
                 const extraProps = typeof variant === 'object' ? variant : {};
-                const newQty = Math.max(0, oldQty - cartItem.quantity);
+                const newQty = Math.max(0, oldQty - line.quantity);
+                costAtSale = oldCost || 0;
 
                 const updatedVariants = {
                     ...product.variants,
-                    [cartItem.variantName]: { ...extraProps, quantity: newQty, avgCost: oldCost }
+                    [line.variantName]: { ...extraProps, quantity: newQty, avgCost: oldCost }
                 };
-
-                // Recalc Master Stock
                 let totalStock = 0;
-                Object.values(updatedVariants).forEach(v => totalStock += (typeof v === 'number' ? v : v.quantity));
-
+                Object.values(updatedVariants).forEach(v => { totalStock += (typeof v === 'number' ? v : v.quantity); });
                 currentInventory[productIndex] = { ...product, stock: totalStock, variants: updatedVariants };
-
             } else {
-                // Standard Product Deduction
-                const newStock = Math.max(0, product.stock - cartItem.quantity);
+                const newStock = Math.max(0, product.stock - line.quantity);
                 currentInventory[productIndex] = { ...product, stock: newStock };
             }
 
-            let costAtSale = product.avgCostPrice || 0;
-            if (cartItem.variantName && product.variants?.[cartItem.variantName]) {
-                const variant = product.variants[cartItem.variantName];
-                costAtSale = typeof variant === 'object' ? variant.avgCost : (product.avgCostPrice || 0);
-            }
-
             return {
-                ...cartItem,
-                itemTotal,
-                itemGst,
+                ...line,
+                // kept for older screens that read these names
+                itemTotal: line.taxableValue,
+                itemGst: line.totalTax,
                 costAtSale,
             };
         });
 
-        // 2. Finalize Order Data
-        const grossTotal = subtotal + totalGst;
-        const discountAmount = discountDetails.amount || 0;
-        const finalTotal = Math.max(0, grossTotal - discountAmount);
-
+        // 2. Order record. subtotal/totalGst/finalTotal keep their old meaning for the dashboard.
         const newOrder = {
             id: invoiceId || Date.now().toString(),
             date,
             items: orderItems,
-            subtotal,
-            totalGst,
-            discount: discountDetails,
-            finalTotal,
+            subtotal: invoice.totals.taxableValue,
+            totalGst: invoice.totals.totalTax,
+            discount: { ...discountDetails, amount: invoice.totals.discountAmount },
+            finalTotal: invoice.totals.grandTotal,
+            gst: {
+                scheme: invoice.scheme,
+                documentTitle: invoice.documentTitle,
+                pricesIncludeGst: invoice.pricesIncludeGst,
+                sellerStateCode: invoice.sellerStateCode,
+                placeOfSupply: invoice.placeOfSupply,
+                interState: invoice.interState,
+                hsnSummary: invoice.hsnSummary,
+                totals: invoice.totals,
+            },
+            buyer,
+            cashier: extra.cashier || null,
             status: 'completed',
             paymentMethod: paymentInfo.method || 'cash',
             tenderedAmount: paymentInfo.tenderedAmount ?? null,
             changeGiven: paymentInfo.changeGiven ?? null,
         };
 
-        // 3. Save Everything
+        // 3. Save everything
         saveInventory(currentInventory);
-
-        const updatedOrders = [newOrder, ...orders];
-        saveOrders(updatedOrders);
-
+        saveOrders([newOrder, ...orders]);
         setCart([]);
+        return newOrder;
     };
 
     const addCredit = (creditData) => {
@@ -734,6 +731,8 @@ export const ShopProvider = ({ children }) => {
         updateCartPrice,
         clearCart,
         processSale,
+        buildInvoice,
+        getSellerStateCode,
         cancelOrder,
         resetAllData,
         getNextInvoiceId,

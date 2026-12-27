@@ -9,6 +9,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { ColorPicker } from '../components/ui/ColorPicker';
 import { Plus, Trash2, Edit, X, Package, CheckCircle2, Sparkles, Save, History, Search, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import PropTypes from 'prop-types';
+import { hsnError } from '../lib/gst';
 import { useToast } from '../context/ToastContext';
 
 // ── SKU auto-generation helpers ───────────────────────────────────────────────
@@ -625,9 +626,13 @@ const EditProductModal = ({
                         <Input
                             id="editHsnCode"
                             placeholder="e.g. 8517"
+                            inputMode="numeric"
+                            maxLength={8}
                             value={editingProduct.hsnCode}
-                            onChange={e => setEditingProduct({ ...editingProduct, hsnCode: e.target.value })}
+                            aria-invalid={Boolean(hsnError(editingProduct.hsnCode))}
+                            onChange={e => setEditingProduct({ ...editingProduct, hsnCode: e.target.value.replaceAll(/\D/g, '') })}
                         />
+                        {hsnError(editingProduct.hsnCode) && <p className="text-[11px] text-rose-600">{hsnError(editingProduct.hsnCode)}</p>}
                     </div>
                     <div className="space-y-1.5 col-span-2">
                         <label htmlFor="editDesc" className="block text-xs font-semibold text-slate-500 uppercase tracking-wide">Description</label>
@@ -746,9 +751,15 @@ const AddProductForm = ({
                         <Input
                             id="hsnCode"
                             placeholder="e.g. 8517"
+                            inputMode="numeric"
+                            maxLength={8}
                             value={hsnCode}
-                            onChange={e => { setHsnIsAuto(false); setHsnCode(e.target.value); }}
+                            aria-invalid={Boolean(hsnError(hsnCode))}
+                            onChange={e => { setHsnIsAuto(false); setHsnCode(e.target.value.replaceAll(/\D/g, '')); }}
                         />
+                        {hsnError(hsnCode)
+                            ? <p className="text-[11px] text-rose-600">{hsnError(hsnCode)}</p>
+                            : <p className="text-[11px] text-slate-400">From the supplier’s bill or the GST portal. Leave blank if unsure.</p>}
                     </div>
                     <div className="space-y-1.5">
                         <span className="block text-xs font-semibold text-slate-500 uppercase tracking-wide">Service</span>
@@ -973,12 +984,6 @@ const Products = () => {
         }
     }, [matchedProduct?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Auto-generate HSN code from product name (only when in auto mode)
-    useEffect(() => {
-        if (isExisting || !hsnIsAuto) return;
-        setHsnCode(generateBaseCode(productName));
-    }, [productName]); // eslint-disable-line react-hooks/exhaustive-deps
-
     const resetForm = () => {
         setProductName(''); setHsnCode(''); setHsnIsAuto(true); setDescription(''); setIsVariablePrice(false);
         setVariantRows([{ id: Date.now(), name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '0', minStockAlert: '5' }]);
@@ -987,6 +992,7 @@ const Products = () => {
     const handleSave = () => {
         const name = productName.trim();
         if (!name) { toast({ title: 'Enter a product name', type: 'error' }); return; }
+        if (hsnError(hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(hsnCode), type: 'error' }); return; }
         const mappedRows = variantRows.map(r => {
             const { _codeIsAuto, _collapsed, ...row } = r;
             const qty = Number.parseFloat(row.quantity) || 0;
@@ -1076,6 +1082,7 @@ const Products = () => {
 
     const handleSaveEdit = () => {
         if (!editingProduct.name.trim()) { toast({ title: 'Product name required', type: 'error' }); return; }
+        if (hsnError(editingProduct.hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(editingProduct.hsnCode), type: 'error' }); return; }
         const editMinStock = Math.min(...editVariantRows.map(r => Number.parseInt(r.minStockAlert) || 5));
         editProductFull({
             id: editingProduct.id,

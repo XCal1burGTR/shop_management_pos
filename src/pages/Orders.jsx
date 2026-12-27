@@ -9,9 +9,9 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Receipt, Calendar, Search, FileText, TrendingUp, XCircle, Banknote, CreditCard, Smartphone, Eye, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import PropTypes from 'prop-types';
 import { useToast } from '../context/ToastContext';
-import { ThermalReceipt } from './POS';
+import { Invoice } from '../components/receipt/Invoice';
 
-const { ipcRenderer } = globalThis.require('electron');
+import ipcRenderer from '../lib/ipc';
 
 const PaymentBadge = ({ method }) => {
     const map = {
@@ -113,30 +113,11 @@ const Orders = () => {
 
     const handleDownloadPdf = () => {
         if (!viewOrder || pdfGenerating) return;
-        setPdfPortalData(buildPrintData(viewOrder));
+        setPdfPortalData(viewOrder);
         setPdfAction('download');
     };
 
 
-    const buildPrintData = (order) => {
-        const dt = new Date(order.date);
-        return {
-            id:            order.id,
-            date:          dt.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }),
-            time:          dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            items:         order.items || [],
-            totals: {
-                subtotal:       order.subtotal        || 0,
-                totalGst:       order.totalGst        || 0,
-                grossTotal:     (order.subtotal || 0) + (order.totalGst || 0),
-                discountAmount: order.discount?.amount || 0,
-                finalTotal:     order.finalTotal       || 0,
-            },
-            paymentMethod:  order.paymentMethod,
-            tenderedAmount: order.tenderedAmount ?? null,
-            changeGiven:    order.changeGiven    ?? null,
-        };
-    };
 
     const safeOrders  = Array.isArray(orders)  ? orders  : [];
     const safeCredits = Array.isArray(credits) ? credits : [];
@@ -507,7 +488,7 @@ const Orders = () => {
                 {viewOrder && (
                     <>
                         <ModalBody className="overflow-y-auto max-h-[75vh] p-6">
-                            <ThermalReceipt data={buildPrintData(viewOrder)} settings={settings} />
+                            <Invoice order={viewOrder} settings={settings} />
                         </ModalBody>
                         <ModalFooter>
                             <Button variant="ghost" onClick={() => setViewOrder(null)}>Close</Button>
@@ -523,7 +504,7 @@ const Orders = () => {
             {/* Receipt portal for PDF/print generation */}
             {pdfPortalData && createPortal(
                 <div className="receipt-print-area">
-                    <ThermalReceipt data={pdfPortalData} settings={settings} />
+                    <Invoice order={pdfPortalData} settings={settings} />
                 </div>,
                 document.body
             )}
