@@ -26,6 +26,7 @@ import SetupWizard from './pages/SetupWizard';
 import Customers from './pages/Customers';
 import Purchases from './pages/Purchases';
 import Pharmacy, { expiryRows } from './pages/Pharmacy';
+import { summariseSales } from './lib/profit';
 import { on, send, invoke } from './lib/ipc';
 import PropTypes from 'prop-types';
 
@@ -90,16 +91,8 @@ function calcStats(orders, periodKey) {
     const start = getPeriodStart(periodKey);
     const completed = (Array.isArray(orders) ? orders : []).filter(o => o.status === 'completed');
     const inPeriod = completed.filter(o => o.date && new Date(o.date) >= start);
-    const revenue = inPeriod.reduce((s, o) => s + (o.finalTotal || 0), 0);
-    const cost = inPeriod.reduce((s, o) => {
-        return s + (o.items || []).reduce((si, item) => {
-            if (item.costAtSale != null) return si + item.costAtSale * item.quantity;
-            return si;
-        }, 0);
-    }, 0);
-    const hasCost = inPeriod.some(o => (o.items || []).some(i => i.costAtSale != null));
-    const profit = hasCost ? revenue - cost : null;
-    const margin = (profit != null && revenue > 0) ? (profit / revenue) * 100 : null;
+    // Profit and margin exclude the GST collected (see src/lib/profit.js)
+    const { revenue, cost, hasCost, profit, margin } = summariseSales(inPeriod);
     return { revenue, profit, margin, invested: hasCost ? cost : null, orders: inPeriod.length, hasCost };
 }
 
