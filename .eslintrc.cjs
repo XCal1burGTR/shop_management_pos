@@ -15,6 +15,8 @@ module.exports = {
   ignorePatterns: ['dist', 'dist-electron', 'node_modules', 'release', 'licence-keys'],
   rules: {
     'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
+    // let `const { a, ...rest } = obj` drop fields on purpose
+    'no-unused-vars': ['error', { ignoreRestSiblings: true }],
   },
   overrides: [
     {

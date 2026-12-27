@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { useShop } from '../context/ShopContext';
 import { cn } from '../utils/cn';
@@ -173,7 +173,7 @@ const Credit = () => {
     const [currentPage, setCurrentPage] = useState(1);
     const [jumpPage, setJumpPage] = useState('');
 
-    const allCredits = credits || [];
+    const allCredits = useMemo(() => credits || [], [credits]);
     const filtered = allCredits
         .filter(c => filter === 'all' || c.status === filter)
         .filter(c => c.customerName?.toLowerCase().includes(search.toLowerCase()) || c.customerPhone?.includes(search) || String(c.orderId || '').includes(search))

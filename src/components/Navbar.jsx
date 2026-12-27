@@ -283,7 +283,7 @@ const Navbar = ({ activePage, onMenuOpen, onNavigate, isMobile }) => {
                             )}
                             {stockAlertItems.length === 0 && (
                                 <div className="px-4 py-2 border-t border-slate-100 bg-slate-50/50">
-                                    <p className="text-[10px] text-slate-400 text-center">You're all caught up</p>
+                                    <p className="text-[10px] text-slate-400 text-center">You&apos;re all caught up</p>
                                 </div>
                             )}
                         </div>

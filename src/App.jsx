@@ -25,8 +25,9 @@ import { ForcePasswordChange } from './components/auth/ForcePasswordChange';
 import SetupWizard from './pages/SetupWizard';
 import Customers from './pages/Customers';
 import Purchases from './pages/Purchases';
-import Pharmacy, { expiryRows } from './pages/Pharmacy';
+import Pharmacy from './pages/Pharmacy';
 import { summariseSales } from './lib/profit';
+import { expiryRows } from './lib/stock';
 import { on, send, invoke } from './lib/ipc';
 import PropTypes from 'prop-types';
 

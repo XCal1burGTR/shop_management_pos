@@ -7,27 +7,13 @@ import { useToast } from '../context/ToastContext';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { EmptyState } from '../components/ui/EmptyState';
-import { isExpired, expiresSoon } from '../lib/stock';
+import { expiryRows } from '../lib/stock';
 import { printRenderedReceipt } from '../lib/print';
 import { cn } from '../utils/cn';
 
 const monthLabel = (ym) => (ym ? new Date(`${ym}-01`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }) : '—');
 
 /** Expiry list for all batches, and the Schedule H / H1 sales register. */
-export const expiryRows = (inventory, months = 3) => {
-    const rows = [];
-    for (const p of inventory) {
-        for (const [vName, v] of Object.entries(p.variants || {})) {
-            for (const b of v?.batches || []) {
-                if (b.quantity <= 0) continue;
-                const expired = isExpired(b.expiry);
-                if (!expired && !expiresSoon(b.expiry, months)) continue;
-                rows.push({ product: p.name, variant: vName, ...b, expired });
-            }
-        }
-    }
-    return rows.sort((a, b) => (a.expiry || '').localeCompare(b.expiry || ''));
-};
 
 const Pharmacy = () => {
     const { inventory, orders, settings, features } = useShop();

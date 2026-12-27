@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import { hasIpc, invoke } from '../lib/ipc';
 
 const LicenceContext = createContext(null);
+// eslint-disable-next-line react-refresh/only-export-components -- hook/helper kept beside its provider
 export const useLicence = () => useContext(LicenceContext);
 
 // Outside Electron (plain browser preview) there's no licence service: allow billing.

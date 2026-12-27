@@ -6,8 +6,10 @@ import { invoke, send } from '../lib/ipc';
 
 const AuthContext = createContext(null);
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook/helper kept beside its provider
 export const useAuth = () => useContext(AuthContext);
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook/helper kept beside its provider
 export const getUserStatus = (user) => {
     if (!user.isActive) return 'deactivated';
     const now = new Date();

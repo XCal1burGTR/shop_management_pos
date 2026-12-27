@@ -60,3 +60,19 @@ export const allocateFefo = (batches = [], qty, today = new Date()) => {
 /** Put allocated units back (cancelled bill or a return). */
 export const restockBatches = (batches = [], allocations = []) =>
     allocations.reduce((list, a) => addBatch(list, { batchNo: a.batchNo, expiry: a.expiry, quantity: a.quantity, cost: list.find((b) => b.batchNo === a.batchNo)?.cost || 0 }), batches);
+
+/** In-stock batches that have expired or expire within `months` months, earliest first. */
+export const expiryRows = (inventory, months = 3) => {
+    const rows = [];
+    for (const p of inventory) {
+        for (const [vName, v] of Object.entries(p.variants || {})) {
+            for (const b of v?.batches || []) {
+                if (b.quantity <= 0) continue;
+                const expired = isExpired(b.expiry);
+                if (!expired && !expiresSoon(b.expiry, months)) continue;
+                rows.push({ product: p.name, variant: vName, ...b, expired });
+            }
+        }
+    }
+    return rows.sort((a, b) => (a.expiry || '').localeCompare(b.expiry || ''));
+};

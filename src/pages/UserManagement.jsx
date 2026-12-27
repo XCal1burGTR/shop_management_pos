@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
@@ -249,7 +249,7 @@ const UserManagement = () => {
                                 <Users className="h-6 w-6 text-slate-400" />
                             </div>
                             <p className="text-sm text-slate-500 font-medium">No staff accounts yet</p>
-                            <p className="text-xs text-slate-400 mt-1">Click "Add Users" to create accounts.</p>
+                            <p className="text-xs text-slate-400 mt-1">Click &quot;Add Users&quot; to create accounts.</p>
                         </div>
                     ) : (
                         <div className="overflow-x-auto">

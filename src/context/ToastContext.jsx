@@ -1,10 +1,12 @@
-import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { X, CheckCircle2, AlertCircle, Info, AlertTriangle } from 'lucide-react';
 import { cn } from '../utils/cn';
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook/helper kept beside its provider
 export const ToastContext = createContext();
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook/helper kept beside its provider
 export const useToast = () => {
     const ctx = useContext(ToastContext);
     if (!ctx) throw new Error('useToast must be used within a ToastProvider');

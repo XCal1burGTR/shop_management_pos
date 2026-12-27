@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import PropTypes from 'prop-types';
 import { useShop } from '../context/ShopContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
@@ -6,7 +6,7 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
 import { EmptyState } from '../components/ui/EmptyState';
-import { Save, Plus, Layers, History, X, CheckCircle2, Sparkles } from 'lucide-react';
+import { Save, Plus, Layers, History, X, CheckCircle2, Sparkles, Search } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 
 // --- Stock Entry Form Component ---
@@ -300,7 +300,7 @@ const PurchaseLogsTable = ({ filteredLogs, logSearch }) => {
 };
 PurchaseLogsTable.propTypes = { filteredLogs: PropTypes.array.isRequired, logSearch: PropTypes.string.isRequired };
 
-const Inventory = ({ onNavigate }) => {
+const Inventory = () => {
     const { inventory, stockLogs, addStock } = useShop();
     const { toast } = useToast();
 

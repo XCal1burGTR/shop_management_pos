@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useShop } from '../context/ShopContext';
 import { Button } from '../components/ui/Button';
@@ -25,7 +25,6 @@ import { sellableQuantity } from '../lib/stock';
 import { isDecimalUnit } from '../lib/profiles';
 import { gstinError, stateCodeFromGstin, INDIAN_STATES } from '../lib/gst';
 
-import ipcRenderer from '../lib/ipc';
 
 // ── Payment method config ─────────────────────────────────────────────────────
 const PAYMENT_METHODS = [

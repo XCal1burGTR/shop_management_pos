@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { hasIpc, invoke as ipcInvoke, send as ipcSend } from '../lib/ipc';
 import { BRAND } from '../brand';
@@ -8,6 +8,7 @@ import { computeInvoice, stateCodeFromGstin, GST_SCHEME } from '../lib/gst';
 
 const ShopContext = createContext();
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook/helper kept beside its provider
 export const useShop = () => useContext(ShopContext);
 
 

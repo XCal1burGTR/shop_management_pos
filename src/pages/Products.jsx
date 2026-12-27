@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useShop } from '../context/ShopContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -164,7 +164,7 @@ CatalogTab.propTypes = {
     setDeleteConfirm: PropTypes.func.isRequired,
 };
 
-const PurchaseLogTab = ({ filteredLogs, allFilteredCount, allFilteredTotal, logSearch, setLogSearch, formatDate }) => {
+const PurchaseLogTab = ({ filteredLogs, allFilteredCount, allFilteredTotal, logSearch, formatDate }) => {
     if (allFilteredCount === 0) {
         return (
             <EmptyState
@@ -976,7 +976,7 @@ const Products = () => {
     // ── Form state ─────────────────────────────────────────────────────────────
     const [productName, setProductName] = useState('');
     const [hsnCode, setHsnCode] = useState('');
-    const [hsnIsAuto, setHsnIsAuto] = useState(true);
+    const [, setHsnIsAuto] = useState(true);
     const [description, setDescription] = useState('');
     const [isVariablePrice, setIsVariablePrice] = useState(false);
     const [productExtra, setProductExtra] = useState({});
