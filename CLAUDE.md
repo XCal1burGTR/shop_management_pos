@@ -25,16 +25,17 @@ There are no test scripts configured.
 
 ## Architecture
 
-This is an **Electron + React** desktop POS (Point of Sale) application for a retail/communications shop. The React frontend runs in an Electron BrowserWindow — in dev mode it loads from `http://localhost:5173`, in production from the `dist/` build output.
+This is an **Electron + React** desktop POS (Point of Sale) application, RetailOS, for Indian retail shops (the shop type is picked in a first-run wizard; see `src/lib/profiles.js`). The React frontend runs in an Electron BrowserWindow — in dev mode it loads from `http://localhost:5173`, in production from the `dist/` build output.
 
 ### Data Persistence
 
-There is **no database**. All data is persisted via [electron-store](https://github.com/sindresorhus/electron-store) (JSON files in the OS app data directory). Communication between the React renderer and Electron main process uses IPC:
+Data is stored in SQLite (`node:sqlite`, built into Electron's Node) at `C:\ProgramData\pos_data\retailos.db`, or `POS_DATA_DIR` if set. [electron/db.js](electron/db.js) keeps list collections (`inventory`, `orders`, `credits`, `stockLogs`, `users`, `purchases`, `customers`) one row per item and everything else as key/value. An old `config.json` is migrated on first start. Daily backups go to `backups/`.
 
-- `ipcRenderer.invoke('get-data', key)` — read a key
-- `ipcRenderer.send('save-data', key, value)` — write a key
+The renderer has no Node access. It calls the main process through `window.posApi` (from [electron/preload.cjs](electron/preload.cjs), whitelisted channels), wrapped by [src/lib/ipc.js](src/lib/ipc.js):
 
-Stored keys: `inventory`, `settings`, `stockLogs`, `orders`, `credits`, `users`, `adminPassword`.
+- `invoke('get-data', key)` — read a key (users come back without password hashes)
+- `send('save-data', key, value)` — write a key
+- `auth:*`, `backup:*`, `licence:*`, `print-receipt`, `printers:list` and others; see the preload whitelist.
 
 ### Authentication & Roles
 
@@ -42,16 +43,16 @@ Stored keys: `inventory`, `settings`, `stockLogs`, `orders`, `credits`, `users`,
 
 There are two roles with completely different UIs:
 
-- **Administrator** — built-in account (`username: 'Administrator'`, default password `Password123`, stored in electron-store under `adminPassword`). Sees `AdminDashboard`, `Settings`, and `UserManagement` only. Cannot access POS, orders, or inventory.
+- **Administrator** — built-in account (`username: 'Administrator'`; the password is set in the setup wizard, or forced on first login after an upgrade). Sees `AdminDashboard`, `Settings`, and `UserManagement` only. Cannot access POS, orders, or inventory.
 - **Staff** — accounts created by admin (stored under `users` key). Sees the full POS interface.
 
-User accounts have optional `expiryDate` and `deactivationDate` fields; `getUserStatus()` returns `'active'`, `'expired'`, or `'deactivated'` based on these. Passwords are stored in plaintext in electron-store.
+User accounts have optional `expiryDate` and `deactivationDate` fields; `getUserStatus()` returns `'active'`, `'expired'`, or `'deactivated'` based on these. Passwords are scrypt-hashed in the main process ([electron/passwords.js](electron/passwords.js)) and checked there via `auth:login`.
 
 [src/pages/UserManagement.jsx](src/pages/UserManagement.jsx) (admin-only) supports batch user creation, edit, password reset, and deletion.
 
 ### State Management
 
-Global app state lives in [src/context/ShopContext.jsx](src/context/ShopContext.jsx). This single context holds `inventory`, `cart`, `orders`, `stockLogs`, `settings`, and `credits`, along with all mutation functions (`addProduct`, `addStock`, `processSale`, `addCredit`, `recordCreditPayment`, etc.). It syncs to electron-store on every change via `useEffect`.
+Global app state lives in [src/context/ShopContext.jsx](src/context/ShopContext.jsx). This single context holds `inventory`, `cart`, `orders`, `stockLogs`, `settings`, and `credits`, along with all mutation functions (`addProduct`, `addStock`, `processSale`, `addCredit`, `recordCreditPayment`, etc.). It also holds `purchases`, `customers` and the shop-type `features`, and saves to SQLite through IPC on every change via `useEffect`. GST maths lives in [src/lib/gst.js](src/lib/gst.js) (unit tested: `node --test tests/*.test.js`).
 
 [src/context/ToastContext.jsx](src/context/ToastContext.jsx) provides toast notifications app-wide.
 
@@ -129,4 +130,4 @@ Tailwind CSS with custom theme colors defined in [tailwind.config.js](tailwind.c
 
 ### Electron Security Note
 
-[electron/main.js](electron/main.js) runs with `nodeIntegration: true` and `contextIsolation: false` — a deliberate simplification for this local-only desktop app.
+[electron/main.js](electron/main.js) runs the renderer with `contextIsolation: true`, `sandbox: true` and `nodeIntegration: false`, blocks new windows and outside navigation, and production builds get a CSP from [vite.config.js](vite.config.js). Keep new IPC channels in the preload whitelist.
