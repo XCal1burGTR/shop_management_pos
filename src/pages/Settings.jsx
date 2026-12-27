@@ -5,7 +5,7 @@ import { Input } from '../components/ui/Input';
 import { Modal, ModalBody, ModalFooter } from '../components/ui/Modal';
 import {
     Save, Upload, Building, Phone, Mail, FileText,
-    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User, KeyRound, Printer, RefreshCw
+    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User, KeyRound, Printer, DatabaseBackup
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { cn } from '../utils/cn';
@@ -15,6 +15,8 @@ import { gstinError, stateCodeFromGstin, INDIAN_STATES, GST_SCHEME } from '../li
 import { Select } from '../components/ui/Select';
 import { LicencePanel } from '../components/licence/LicencePanel';
 import { PrinterSettings } from '../components/settings/PrinterSettings';
+import { BackupSettings } from '../components/settings/BackupSettings';
+import { useAuth } from '../context/AuthContext';
 
 const getCroppedImg = async (imageSrc, pixelCrop) => {
     const image = new Image();
@@ -61,13 +63,16 @@ const TABS = [
     { id: 'receipt', label: 'Receipt', icon: Receipt  },
     { id: 'printing', label: 'Printing', icon: Printer },
     { id: 'owner',   label: 'Owner',   icon: User     },
+    { id: 'backup',  label: 'Backup',  icon: DatabaseBackup },
     { id: 'licence', label: 'Licence', icon: KeyRound },
-    { id: 'danger',  label: 'Danger',  icon: AlertTriangle },
+    { id: 'danger',  label: 'Danger',  icon: AlertTriangle, adminOnly: true },
 ];
 
 const Settings = ({ initialTab = 'store' }) => {
     const { settings, updateSettings, resetAllData } = useShop();
     const { toast } = useToast();
+    const { isAdmin } = useAuth();
+    const tabs = TABS.filter((t) => !t.adminOnly || isAdmin);
 
     const [formData, setFormData]   = useState(settings);
     const [activeTab, setActiveTab] = useState(initialTab);
@@ -137,10 +142,12 @@ const Settings = ({ initialTab = 'store' }) => {
         }, 600);
     };
 
-    const handleReset = () => {
-        resetAllData();
+    const handleReset = async () => {
+        if (!isAdmin) return;
+        const ok = await resetAllData();
         setShowResetConfirm(false);
-        toast({ title: 'All data wiped', description: 'Inventory, orders and stock logs cleared.', type: 'info' });
+        if (ok) toast({ title: 'All data wiped', description: 'Products, bills, stock entries and credits cleared. A backup was saved first (Settings > Backup).', type: 'info' });
+        else toast({ title: 'Nothing was wiped', description: 'The safety backup couldn’t be made, so your data was left as it was.', type: 'error' });
     };
 
     return (
@@ -148,7 +155,7 @@ const Settings = ({ initialTab = 'store' }) => {
 
             {/* ── Tab bar ── */}
             <div className="flex gap-1 bg-slate-100 rounded-xl p-1 flex-shrink-0">
-                {TABS.map(({ id, label, icon: Icon }) => (
+                {tabs.map(({ id, label, icon: Icon }) => (
                     <button
                         key={id}
                         type="button"
@@ -287,11 +294,14 @@ const Settings = ({ initialTab = 'store' }) => {
                 {/* Printing tab */}
                 {activeTab === 'printing' && <PrinterSettings formData={formData} setField={setField} />}
 
+                {/* Backup tab */}
+                {activeTab === 'backup' && <BackupSettings />}
+
                 {/* Licence tab */}
                 {activeTab === 'licence' && <LicencePanel />}
 
                 {/* Danger tab */}
-                {activeTab === 'danger' && (
+                {activeTab === 'danger' && isAdmin && (
                     <div className="max-w-lg">
                         <div className="flex items-start gap-4 p-4 bg-rose-50/60 border border-rose-200 rounded-xl">
                             <div className="h-10 w-10 rounded-full bg-rose-100 flex items-center justify-center flex-shrink-0 mt-0.5">
@@ -300,8 +310,8 @@ const Settings = ({ initialTab = 'store' }) => {
                             <div className="flex-1">
                                 <p className="text-sm font-semibold text-slate-800">Wipe All Data</p>
                                 <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                                    Permanently deletes all products, stock entries, orders and purchase logs.
-                                    Settings and logo are preserved.
+                                    Deletes all products, stock entries, bills and credit records.
+                                    Settings and logo are kept. A backup is saved first, so it can be undone from Settings &gt; Backup.
                                 </p>
                                 <Button type="button" variant="danger-outline" size="sm" className="mt-3"
                                     onClick={() => setShowResetConfirm(true)}>
@@ -314,7 +324,7 @@ const Settings = ({ initialTab = 'store' }) => {
             </div>
 
             {/* ── Save button (hidden on danger tab) ── */}
-            {activeTab !== 'danger' && activeTab !== 'licence' && (
+            {!['danger', 'licence', 'backup'].includes(activeTab) && (
                 <div className="flex items-center gap-3 flex-shrink-0">
                     <Button type="submit" size="sm" disabled={isSaving} variant={isSaving ? 'outline' : 'primary'}>
                         {isSaving
@@ -333,9 +343,9 @@ const Settings = ({ initialTab = 'store' }) => {
                             <AlertTriangle className="h-5 w-5 text-rose-600" />
                         </div>
                         <div className="space-y-2">
-                            <p className="text-sm font-semibold text-slate-900">This cannot be undone.</p>
+                            <p className="text-sm font-semibold text-slate-900">Everything except settings will be cleared.</p>
                             <p className="text-sm text-slate-600 leading-relaxed">
-                                All <strong>products</strong>, <strong>stock entries</strong>, <strong>orders</strong>, and <strong>purchase logs</strong> will be permanently deleted.
+                                All <strong>products</strong>, <strong>stock entries</strong>, <strong>bills</strong> and <strong>credit records</strong> will be deleted. A backup is saved first; restore it from Settings &gt; Backup if you change your mind.
                             </p>
                             <p className="text-xs text-slate-400 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
                                 Store name, GSTIN, logo and other settings will be preserved.

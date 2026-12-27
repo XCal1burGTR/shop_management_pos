@@ -1,20 +1,8 @@
-// One place for the renderer to talk to the Electron main process.
-// Prefers `window.posApi` (exposed by the preload script when context isolation is on).
-// Outside Electron (plain `vite` in a browser) there is no main process, so calls
-// resolve to undefined and the UI shows its empty states instead of crashing.
+// One place for the renderer to talk to the Electron main process, through the small API
+// the preload script exposes (window.posApi). Outside Electron (plain `vite` in a browser)
+// there is no main process: calls resolve to undefined and screens show their empty states.
 
-const resolveApi = () => {
-    if (typeof window === 'undefined') return undefined;
-    if (window.posApi) return window.posApi;
-    try {
-        // Legacy path while nodeIntegration is still on.
-        const r = globalThis.require?.('electron')?.ipcRenderer;
-        if (r) return { invoke: (...a) => r.invoke(...a), send: (...a) => r.send(...a) };
-    } catch { /* not in Electron */ }
-    return undefined;
-};
-
-const api = resolveApi();
+const api = typeof window !== 'undefined' ? window.posApi : undefined;
 
 export const hasIpc = Boolean(api);
 
@@ -25,5 +13,8 @@ export const send = (channel, ...args) => {
     if (api) api.send(channel, ...args);
 };
 
-export const ipc = { invoke, send, hasIpc };
+/** Subscribe to an event from the main process. Returns an unsubscribe function. */
+export const on = (channel, cb) => (api?.on ? api.on(channel, cb) : () => {});
+
+export const ipc = { invoke, send, on, hasIpc };
 export default ipc;

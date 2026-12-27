@@ -20,6 +20,7 @@ const STAFF_NAV = [
 const ADMIN_NAV = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'users',     label: 'Users',     icon: Users },
+    { id: 'settings',  label: 'Settings',  icon: Settings },
 ];
 
 const NavItem = ({ id, label, icon: Icon, active, collapsed, hasBadge, pendingCreditsCount, onNavigate }) => {

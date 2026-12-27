@@ -534,14 +534,20 @@ export const ShopProvider = ({ children }) => {
     };
 
     // RESET ALL DATA (Wipe inventory, orders, stockLogs — keep settings)
-    const resetAllData = () => {
+    /** Wipes products, bills, stock log and credits after saving a safety backup. Returns false if the backup failed. */
+    const resetAllData = async () => {
+        if (ipcRenderer) {
+            const res = await ipcRenderer.invoke('backup:now').catch(() => null);
+            if (!res?.ok) return false;
+        }
         saveInventory([]);
         saveOrders([]);
         saveStockLogs([]);
+        saveCredits([]);
         setCart([]);
+        return true;
     };
 
-    // CANCEL ORDER (Restock + Mark Cancelled)
     const cancelOrder = (orderId) => {
         const orderIndex = orders.findIndex(o => o.id === orderId);
         if (orderIndex === -1) return false;

@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+/* No web fonts: the app must look right with no internet. Inter is used if installed, else Segoe UI / system font. */
 
 @tailwind base;
 @tailwind components;

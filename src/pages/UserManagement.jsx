@@ -50,22 +50,10 @@ StatusBadge.propTypes = {
 };
 
 // ── Password cell ─────────────────────────────────────────────────────────────
-const PasswordCell = ({ password }) => {
-    const [show, setShow] = useState(false);
-    return (
-        <span className="flex items-center gap-1.5 font-mono text-xs">
-            {show ? password : '••••••••'}
-            <button onClick={() => setShow(v => !v)}
-                className="text-slate-400 hover:text-indigo-500 transition-colors" title={show ? 'Hide' : 'Reveal'}>
-                {show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            </button>
-        </span>
-    );
-};
-
-PasswordCell.propTypes = {
-    password: PropTypes.string.isRequired,
-};
+// Passwords are stored as one-way hashes, so they can't be shown. Use Reset instead.
+const PasswordCell = () => (
+    <span className="text-xs text-slate-400">Set · use Reset to change</span>
+);
 
 // ── Blank batch row ───────────────────────────────────────────────────────────
 const blankRow = () => ({
@@ -137,7 +125,7 @@ const UserManagement = () => {
         return null;
     };
 
-    const handleBatchCreate = () => {
+    const handleBatchCreate = async () => {
         setBatchErr('');
         const existingSet = new Set(users.map(u => u.username.toLowerCase()));
 
@@ -155,7 +143,7 @@ const UserManagement = () => {
             }
         }
 
-        createUsers(filledRows.map(r => ({
+        const created = await createUsers(filledRows.map(r => ({
             username:         r.username.trim(),
             email:            r.email.trim() || null,
             password:         r.password,
@@ -163,7 +151,8 @@ const UserManagement = () => {
             deactivationDate: null,
         })));
 
-        const count = filledRows.length;
+        const count = created.length;
+        if (count === 0) { setBatchErr('No users were created. Check the usernames are new and passwords have 6+ characters.'); return; }
         toast({
             title:       `${count} user${count > 1 ? 's' : ''} created`,
             description: `${count > 1 ? 'They' : 'The user'} can now log in.`,
@@ -217,11 +206,12 @@ const UserManagement = () => {
     const [showNewPass,  setShowNewPass]  = useState(false);
     const [resetErr,     setResetErr]     = useState('');
 
-    const handleReset = () => {
+    const handleReset = async () => {
         setResetErr('');
         if (!newPass)           return setResetErr('New password is required.');
         if (newPass.length < 6) return setResetErr('Password must be at least 6 characters.');
-        resetUserPassword(resetUser.id, newPass);
+        const res = await resetUserPassword(resetUser.id, newPass);
+        if (!res?.success) return setResetErr(res?.error || 'Couldn’t reset the password.');
         toast({ title: 'Password reset', description: `Password for ${resetUser.username} updated.`, type: 'success' });
         setResetUser(null);
         setNewPass('');
@@ -297,7 +287,7 @@ const UserManagement = () => {
                                                     {user.email || <span className="text-slate-300">—</span>}
                                                 </td>
                                                 <td className="px-4 py-3 text-slate-600 hidden sm:table-cell">
-                                                    <PasswordCell password={user.password} />
+                                                    <PasswordCell />
                                                 </td>
                                                 <td className="px-4 py-3 text-slate-500 text-xs hidden lg:table-cell">
                                                     {user.expiryDate ? (

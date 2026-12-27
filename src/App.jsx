@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Layout from './components/Layout';
 import { ShopProvider, useShop } from './context/ShopContext';
-import { ToastProvider } from './context/ToastContext';
+import { ToastProvider, useToast } from './context/ToastContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Login from './pages/Login';
 import Pos from './pages/POS';
@@ -21,6 +21,8 @@ import {
 import { cn } from './utils/cn';
 import { LicenceProvider } from './context/LicenceContext';
 import { LicenceBanner } from './components/licence/LicencePanel';
+import { ForcePasswordChange } from './components/auth/ForcePasswordChange';
+import { on } from './lib/ipc';
 import PropTypes from 'prop-types';
 
 // ── Stat card ────────────────────────────────────────────────────────────────
@@ -634,6 +636,7 @@ function AppContent() {
         if (isAdmin) {
             switch (activePage) {
                 case 'users': return <UserManagement />;
+                case 'settings': return <Settings key={settingsTab || 'store'} initialTab={settingsTab || undefined} />;
                 default:      return <AdminDashboard onNavigate={setActivePage} />;
             }
         }
@@ -659,7 +662,17 @@ function AppContent() {
 function AppRoot() {
     const { currentUser } = useAuth();
     if (!currentUser) return <Login />;
+    if (currentUser.mustChangePassword) return <ForcePasswordChange />;
     return <AppContent />;
+}
+
+/** Tells the user when a save to disk fails, instead of failing silently. */
+function DataErrorListener() {
+    const { toast } = useToast();
+    useEffect(() => on('data:save-error', ({ message }) => {
+        toast({ title: 'Couldn’t save your last change', description: `${message}. Check there’s free disk space, then try again.`, type: 'error' });
+    }), [toast]);
+    return null;
 }
 
 class ErrorBoundary extends React.Component {
@@ -703,6 +716,7 @@ export default function App() {
         <ErrorBoundary>
             <ShopProvider>
                 <ToastProvider>
+                    <DataErrorListener />
                     <AuthProvider>
                         <LicenceProvider>
                             <AppRoot />

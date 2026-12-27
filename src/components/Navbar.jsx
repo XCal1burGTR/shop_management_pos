@@ -588,22 +588,20 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
         }
     }, [isOpen]);
 
-    const handlePasswordSave = () => {
+    const handlePasswordSave = async () => {
         setPassErr('');
         if (!curPass)  return setPassErr('Enter your current password.');
         if (!newPass)  return setPassErr('Enter a new password.');
         if (newPass.length < 6) return setPassErr('New password must be at least 6 characters.');
         if (newPass !== confirmPass) return setPassErr('Passwords do not match.');
-        const result = isAdmin
-            ? changeAdminPassword(curPass, newPass)
-            : changeOwnPassword(curPass, newPass);
-        if (!result.success) return setPassErr(result.error);
         setIsSavingPass(true);
-        setTimeout(() => {
-            setIsSavingPass(false);
-            onClose();
-            toast({ title: 'Password updated', type: 'success' });
-        }, 400);
+        const result = isAdmin
+            ? await changeAdminPassword(curPass, newPass)
+            : await changeOwnPassword(curPass, newPass);
+        setIsSavingPass(false);
+        if (!result.success) return setPassErr(result.error);
+        onClose();
+        toast({ title: 'Password updated', type: 'success' });
     };
 
     return (
