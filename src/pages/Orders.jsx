@@ -504,7 +504,7 @@ const Orders = () => {
             <Modal isOpen={!!viewOrder} onClose={() => setViewOrder(null)} title={`Bill #${viewOrder?.id?.toString().slice(-6)}`} size="2xl">
                 {viewOrder && (
                     <>
-                        <ModalBody className="overflow-y-auto max-h-[75vh] p-6">
+                        <ModalBody className="overflow-y-auto max-h-[75vh] p-3 sm:p-6">
                             <Invoice order={viewOrder} settings={settings} />
                         </ModalBody>
                         <ModalFooter>

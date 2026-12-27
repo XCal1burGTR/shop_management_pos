@@ -264,7 +264,7 @@ const RightPanel = ({
     };
 
     return (
-        <Card className="lg:col-span-2 flex flex-col overflow-hidden h-fit" style={{ maxHeight: 'calc(100vh - 13rem)' }}>
+        <Card className="xl:col-span-2 flex flex-col overflow-hidden h-fit" style={{ maxHeight: 'calc(100vh - 13rem)' }}>
             <CardHeader className="border-b border-slate-100 flex-row items-center justify-between py-3 flex-shrink-0 gap-3">
                 <div className="flex gap-1">
                     <button
@@ -1228,10 +1228,10 @@ const Products = () => {
 
     return (
         <div className="space-y-6">
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
 
                 {/* ── Left: Unified Form ── */}
-                <div className="lg:col-span-1">
+                <div className="xl:col-span-1">
                     <AddProductForm
                         isExisting={isExisting}
                         productName={productName}

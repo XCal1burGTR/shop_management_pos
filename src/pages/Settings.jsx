@@ -156,14 +156,16 @@ const Settings = ({ initialTab = 'store' }) => {
         <form onSubmit={handleSubmit} className="flex flex-col gap-4 h-[calc(100vh-8rem)]">
 
             {/* ── Tab bar ── */}
-            <div className="flex gap-1 bg-slate-100 rounded-xl p-1 flex-shrink-0">
+            <div className="flex gap-1 bg-slate-100 rounded-xl p-1 flex-shrink-0 overflow-x-auto custom-scrollbar" role="tablist" aria-label="Settings sections">
                 {tabs.map(({ id, label, icon: Icon }) => (
                     <button
                         key={id}
                         type="button"
+                        role="tab"
+                        aria-selected={activeTab === id}
                         onClick={() => setActiveTab(id)}
                         className={cn(
-                            'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all',
+                            'flex-1 flex-none sm:flex-1 flex items-center justify-center gap-1.5 py-2 px-3 sm:px-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all',
                             activeTab === id && id === 'danger' && 'bg-white text-rose-600 shadow-sm',
                             activeTab === id && id !== 'danger' && 'bg-white text-slate-900 shadow-sm',
                             activeTab !== id && id === 'danger' && 'text-rose-400 hover:text-rose-600',
@@ -177,13 +179,13 @@ const Settings = ({ initialTab = 'store' }) => {
             </div>
 
             {/* ── Tab content ── */}
-            <div className="flex-1 bg-white border border-slate-200 rounded-xl p-5 min-h-0 overflow-y-auto custom-scrollbar">
+            <div className="flex-1 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 min-h-0 overflow-y-auto custom-scrollbar">
 
                 {/* Store tab */}
                 {activeTab === 'store' && (
-                    <div className="flex gap-5 items-stretch">
-                        {/* Logo — stretches to match all 4 field rows */}
-                        <div className="flex-shrink-0 w-64 flex flex-col gap-2.5">
+                    <div className="flex flex-col md:flex-row gap-5 md:items-stretch">
+                        {/* Logo — stretches to match all 4 field rows; a short strip on narrow screens */}
+                        <div className="flex-shrink-0 w-full md:w-64 h-40 md:h-auto flex flex-col gap-2.5">
                             {formData.logo ? (
                                 <img src={formData.logo} alt="Logo"
                                     className="flex-1 w-full object-cover rounded-xl shadow border-2 border-white ring-1 ring-slate-200 min-h-0" />
@@ -202,8 +204,8 @@ const Settings = ({ initialTab = 'store' }) => {
                         </div>
 
                         {/* Fields */}
-                        <div className="flex-1 grid grid-cols-2 gap-3 min-w-0 content-start">
-                            <FormField label="Store Name" required className="col-span-2">
+                        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0 content-start">
+                            <FormField label="Store Name" required className="sm:col-span-2">
                                 <Input name="storeName" value={formData.storeName || ''} onChange={handleChange}
                                     placeholder="e.g. Sharma General Store" required />
                             </FormField>
@@ -221,7 +223,7 @@ const Settings = ({ initialTab = 'store' }) => {
                             <FormField label="Email">
                                 <IconInput icon={Mail} name="email" value={formData.email || ''} onChange={handleChange} placeholder="shop@example.com" />
                             </FormField>
-                            <FormField label="Address" className="col-span-2">
+                            <FormField label="Address" className="sm:col-span-2">
                                 <Input name="address" value={formData.address || ''} onChange={handleChange} placeholder="Shop No, Market, City..." />
                             </FormField>
                         </div>
@@ -286,7 +288,7 @@ const Settings = ({ initialTab = 'store' }) => {
                 {activeTab === 'owner' && (
                     <div className="max-w-xl">
                         <p className="text-xs text-slate-500 mb-4">Owner contact details (for internal reference).</p>
-                        <div className="grid grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <FormField label="Name">
                                 <Input name="ownerName" value={formData.ownerName || ''} onChange={handleChange} placeholder="Full name" />
                             </FormField>
@@ -335,12 +337,12 @@ const Settings = ({ initialTab = 'store' }) => {
             {/* ── Save button (hidden on danger tab) ── */}
             {!['danger', 'licence', 'backup'].includes(activeTab) && (
                 <div className="flex items-center gap-3 flex-shrink-0">
-                    <Button type="submit" size="sm" disabled={isSaving} variant={isSaving ? 'outline' : 'primary'}>
+                    <Button type="submit" size="sm" disabled={isSaving} variant={isSaving ? 'outline' : 'primary'} className="whitespace-nowrap">
                         {isSaving
                             ? <><div className="w-3.5 h-3.5 border-2 border-current/30 border-t-current rounded-full animate-spin" /> Saving...</>
                             : <><Save className="h-3.5 w-3.5" /> Save Changes</>}
                     </Button>
-                    <span className="text-xs text-slate-400">Changes apply immediately across the app.</span>
+                    <span className="hidden sm:inline text-xs text-slate-400">Changes apply immediately across the app.</span>
                 </div>
             )}
 

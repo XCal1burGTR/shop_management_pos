@@ -566,7 +566,7 @@ const POS = () => {
                     </div>
 
                     <div className="flex-1 overflow-y-auto custom-scrollbar">
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 xl:grid-cols-4 gap-3 content-start pb-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 content-start pb-4">
                             {filteredProducts.length === 0 ? (
                                 <div className="col-span-full">
                                     {inventory.length === 0
@@ -596,7 +596,7 @@ const POS = () => {
 
                                         {/* Header row */}
                                         <div className="relative flex items-start justify-between gap-1">
-                                            <h3 className="font-semibold text-slate-800 text-sm leading-tight">{product.name}</h3>
+                                            <h3 className="font-semibold text-slate-800 text-sm leading-tight break-words min-w-0">{product.name}</h3>
                                             {product.isVariablePrice && (
                                                 <Badge variant="purple" className="text-[10px] flex-shrink-0">Service</Badge>
                                             )}

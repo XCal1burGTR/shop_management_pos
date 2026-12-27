@@ -49,8 +49,8 @@ export const ToastProvider = ({ children }) => {
         <ToastContext.Provider value={contextValue}>
             {children}
 
-            {/* Toast container — bottom-right, stacked */}
-            <div className="fixed bottom-5 right-5 z-[9999] flex flex-col gap-2 pointer-events-none w-80">
+            {/* Toast container: top-right under the header, so it never covers Checkout or the cart button */}
+            <div className="fixed top-[4.5rem] right-3 left-3 sm:left-auto sm:right-5 z-[9999] flex flex-col gap-2 pointer-events-none sm:w-80" role="status" aria-live="polite">
                 {toasts.map(t => {
                     const style = toastStyles[t.type] || toastStyles.info;
                     return (
