@@ -24,6 +24,7 @@ import { printRenderedReceipt } from '../lib/print';
 import { sellableQuantity } from '../lib/stock';
 import { isDecimalUnit } from '../lib/profiles';
 import { gstinError, stateCodeFromGstin, INDIAN_STATES } from '../lib/gst';
+import { rateFor } from '../lib/tax';
 
 
 // ── Payment method config ─────────────────────────────────────────────────────
@@ -36,7 +37,7 @@ const PAYMENT_METHODS = [
 // ── Checkout / Payment Modal ──────────────────────────────────────────────────
 const EMPTY_CUSTOMER = { name: '', phone: '', address: '', gstin: '', stateCode: '', patientName: '', doctorName: '', doctorRegNo: '' };
 
-const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode, isComposition, features = {}, scheduledItems = [], customers = [] }) => {
+const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode, noGst, features = {}, scheduledItems = [], customers = [] }) => {
     const [method, setMethod] = useState('cash');
     const [paid, setPaid] = useState('');
     const [customer, setCustomer] = useState(EMPTY_CUSTOMER);
@@ -49,7 +50,7 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode,
 
     const gstinMsg = customer.gstin.trim() ? gstinError(customer.gstin) : '';
     const placeOfSupply = stateCodeFromGstin(customer.gstin) || customer.stateCode || sellerStateCode || '';
-    const isInterState = Boolean(!isComposition && sellerStateCode && placeOfSupply && placeOfSupply !== sellerStateCode);
+    const isInterState = Boolean(!noGst && sellerStateCode && placeOfSupply && placeOfSupply !== sellerStateCode);
 
     const paidNum = Number.parseFloat(paid) || 0;
     // UPI/Card with empty input → treat as full payment
@@ -245,7 +246,7 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode,
                     )}
 
                     {/* Business customer (B2B) — GSTIN and place of supply */}
-                    {!isComposition && (
+                    {!noGst && (
                         <div className="rounded-xl border border-slate-200">
                             <button type="button" onClick={() => setShowGst(v => !v)}
                                 className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-semibold text-slate-600">
@@ -296,7 +297,7 @@ PaymentModal.propTypes = {
     finalTotal: PropTypes.number.isRequired,
     onConfirm: PropTypes.func.isRequired,
     sellerStateCode: PropTypes.string,
-    isComposition: PropTypes.bool,
+    noGst: PropTypes.bool,
     features: PropTypes.object,
     scheduledItems: PropTypes.array,
     customers: PropTypes.array,
@@ -405,6 +406,7 @@ const POS = () => {
             name: `${product.name} (${variantName})`,
             price: Number.parseFloat(variantData.price) || 0,
             gstRate: Number.parseFloat(variantData.gstRate) || 0,
+            taxRateId: variantData.taxRateId || product.taxRateId || '',
             hsnCode: product.hsnCode,
             mrp: variantData.mrp ?? null,
             unit: features.looseItems ? (product.unit || 'pcs') : 'pcs',
@@ -484,6 +486,7 @@ const POS = () => {
             name: `${activeProduct.name} (${variantName}) - ${number}`,
             price: Number.parseFloat(amount) || 0,
             gstRate: Number.isNaN(safeGst) ? 0 : safeGst,
+            taxRateId: variantData?.taxRateId || activeProduct?.taxRateId || '',
             quantity: 1,
             originalId: activeProduct.id,
             variantName,
@@ -500,7 +503,7 @@ const POS = () => {
     const liveInvoice = buildInvoice(cart, discount);
     const totals = liveInvoice.totals;
     const finalTotal = totals.grandTotal;
-    const isComposition = liveInvoice.scheme === 'composition';
+    const noGst = liveInvoice.scheme !== 'regular'; // composition, or not GST registered: no GST on the bill
 
     const handlePaymentConfirm = (paymentInfo) => {
         if (cart.length === 0) return;
@@ -715,7 +718,7 @@ const POS = () => {
                                                     </div>
                                                     <h4 className="font-semibold text-xs text-slate-800 leading-tight mb-2 line-clamp-2 group-hover:text-indigo-700 transition-colors">{vName}</h4>
                                                     <div className="flex justify-between items-center border-t border-slate-100 pt-1.5">
-                                                        <span className="text-[10px] text-slate-400">GST {vData.gstRate ?? activeProduct.gstRate}%</span>
+                                                        <span className="text-[10px] text-slate-400">{noGst ? '' : `GST ${rateFor({ taxRateId: vData.taxRateId || activeProduct.taxRateId, gstRate: vData.gstRate ?? activeProduct.gstRate }, settings)}%`}</span>
                                                         <span className="font-bold text-sm text-indigo-600">₹{vData.price || activeProduct.price}</span>
                                                     </div>
                                                 </button>
@@ -736,7 +739,7 @@ const POS = () => {
                         discountValue={discountValue}
                         totals={totals}
                         interState={liveInvoice.interState}
-                        isComposition={isComposition}
+                        noGst={noGst}
                         onDiscountTypeChange={setDiscountType}
                         onDiscountValueChange={setDiscountValue}
                         onUpdateQty={updateCartQuantity}
@@ -784,7 +787,7 @@ const POS = () => {
                                 discountValue={discountValue}
                                 totals={totals}
                                 interState={liveInvoice.interState}
-                                isComposition={isComposition}
+                                noGst={noGst}
                                 onDiscountTypeChange={setDiscountType}
                                 onDiscountValueChange={setDiscountValue}
                                 onUpdateQty={updateCartQuantity}
@@ -862,7 +865,7 @@ const POS = () => {
                 finalTotal={finalTotal}
                 onConfirm={handlePaymentConfirm}
                 sellerStateCode={getSellerStateCode()}
-                isComposition={isComposition}
+                noGst={noGst}
                 features={features}
                 scheduledItems={features.scheduleH ? cart.filter(i => i.schedule).map(i => `${i.name.replace(' (Default)', '')} (${i.schedule})`) : []}
                 customers={customers}
@@ -922,7 +925,7 @@ CartQtyInput.propTypes = {
 
 // ── Cart Panel ────────────────────────────────────────────────────────────────
 const CartPanel = ({
-    cart, discountType, discountValue, totals, interState, isComposition,
+    cart, discountType, discountValue, totals, interState, noGst,
     onDiscountTypeChange, onDiscountValueChange,
     onUpdateQty, onUpdatePrice, onRemove, onClear, onCheckout, toast
 }) => (
@@ -1047,10 +1050,10 @@ const CartPanel = ({
                     </div>
                 )}
                 <div className="flex justify-between text-slate-500">
-                    <span>Taxable value</span>
+                    <span>{noGst ? 'Subtotal' : 'Taxable value'}</span>
                     <span>₹{totals.taxableValue.toFixed(2)}</span>
                 </div>
-                {!isComposition && (
+                {!noGst && (
                     <div className="flex justify-between text-slate-500">
                         <span>{interState ? 'IGST' : 'GST (CGST + SGST)'}</span>
                         <span>₹{totals.totalTax.toFixed(2)}</span>
@@ -1085,7 +1088,7 @@ CartPanel.propTypes = {
     discountValue: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
     totals: PropTypes.object.isRequired,
     interState: PropTypes.bool,
-    isComposition: PropTypes.bool,
+    noGst: PropTypes.bool,
     onDiscountTypeChange: PropTypes.func.isRequired,
     onDiscountValueChange: PropTypes.func.isRequired,
     onUpdateQty: PropTypes.func.isRequired,

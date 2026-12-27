@@ -11,12 +11,13 @@ import { useToast } from '../context/ToastContext';
 import { cn } from '../utils/cn';
 import PropTypes from 'prop-types';
 import Cropper from 'react-easy-crop';
-import { gstinError, stateCodeFromGstin, INDIAN_STATES, GST_SCHEME } from '../lib/gst';
-import { Select } from '../components/ui/Select';
+import { gstinError } from '../lib/gst';
 import { LicencePanel } from '../components/licence/LicencePanel';
 import { PrinterSettings } from '../components/settings/PrinterSettings';
 import { BackupSettings } from '../components/settings/BackupSettings';
 import { ShopTypeSettings } from '../components/settings/ShopTypeSettings';
+import { GstSettings } from '../components/settings/GstSettings';
+import { validateTaxRates } from '../lib/tax';
 import { useAuth } from '../context/AuthContext';
 
 const getCroppedImg = async (imageSrc, pixelCrop) => {
@@ -71,7 +72,7 @@ const TABS = [
 ];
 
 const Settings = ({ initialTab = 'store' }) => {
-    const { settings, updateSettings, resetAllData } = useShop();
+    const { settings, updateSettings, resetAllData, inventory } = useShop();
     const { toast } = useToast();
     const { isAdmin } = useAuth();
     const tabs = TABS.filter((t) => !t.adminOnly || isAdmin);
@@ -86,6 +87,7 @@ const Settings = ({ initialTab = 'store' }) => {
     const [croppedAreaPixels, setCroppedAreaPixels]  = useState(null);
     const [showCropper,       setShowCropper]        = useState(false);
     const [showResetConfirm,  setShowResetConfirm]   = useState(false);
+    const [taxErrors,         setTaxErrors]          = useState({});
 
     useEffect(() => { setFormData(settings); }, [settings]);
 
@@ -93,8 +95,6 @@ const Settings = ({ initialTab = 'store' }) => {
     const setField = (name, value) => setFormData(prev => ({ ...prev, [name]: value }));
 
     const gstinMsg = formData.gstin?.trim() ? gstinError(formData.gstin) : '';
-    const gstinState = stateCodeFromGstin(formData.gstin);
-    const stateMismatch = gstinState && formData.stateCode && gstinState !== formData.stateCode;
 
     const handleFileChange = (e) => {
         if (e.target.files?.length > 0) {
@@ -136,8 +136,17 @@ const Settings = ({ initialTab = 'store' }) => {
             toast({ title: 'Check the GSTIN', description: gstinMsg, type: 'error' });
             return;
         }
+        const rates = Array.isArray(formData.taxRates) ? formData.taxRates : [];
+        const rateCheck = formData.gstEnabled && formData.gstScheme !== 'composition' ? validateTaxRates(rates) : {};
+        setTaxErrors(rateCheck);
+        if (rateCheck.rows) {
+            setActiveTab('gst');
+            toast({ title: 'Check the GST rates', description: 'Fix the rows marked in red, then save again.', type: 'error' });
+            return;
+        }
+        const toSave = { ...formData, taxRates: rates.map((r) => ({ id: r.id, name: String(r.name).trim(), rate: Number(r.rate) })) };
         setIsSaving(true);
-        updateSettings(formData);
+        updateSettings(toSave);
         setTimeout(() => {
             setIsSaving(false);
             toast({ title: 'Settings saved', description: 'Store details updated.', type: 'success' });
@@ -235,38 +244,7 @@ const Settings = ({ initialTab = 'store' }) => {
 
                 {/* GST tab */}
                 {activeTab === 'gst' && (
-                    <div className="max-w-xl space-y-4">
-                        <FormField label="GST registration">
-                            <Select value={formData.gstScheme || GST_SCHEME.REGULAR} onChange={e => setField('gstScheme', e.target.value)}>
-                                <option value={GST_SCHEME.REGULAR}>Regular: tax invoice with GST</option>
-                                <option value={GST_SCHEME.COMPOSITION}>Composition: bill of supply, no GST charged</option>
-                            </Select>
-                        </FormField>
-                        <FormField label="Shop's state (for place of supply)">
-                            <Select value={formData.stateCode || gstinState || ''} onChange={e => setField('stateCode', e.target.value)}>
-                                <option value="">Choose your state</option>
-                                {Object.entries(INDIAN_STATES).map(([code, name]) => <option key={code} value={code}>{name} ({code})</option>)}
-                            </Select>
-                            {stateMismatch && <p className="text-[11px] text-amber-600">Your GSTIN says state {gstinState}. Bills use the state you pick here.</p>}
-                            {!formData.stateCode && !gstinState && <p className="text-[11px] text-slate-500">Without a state, every bill is treated as same-state (CGST + SGST).</p>}
-                        </FormField>
-                        <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 cursor-pointer">
-                            <input type="checkbox" className="mt-0.5" checked={Boolean(formData.pricesIncludeGst)}
-                                onChange={e => setField('pricesIncludeGst', e.target.checked)} />
-                            <span>
-                                <span className="block text-sm font-semibold text-slate-800">Selling prices include GST (MRP style)</span>
-                                <span className="block text-xs text-slate-500">On: the price you enter is what the customer pays, and GST is worked out inside it. Off: GST is added on top.</span>
-                            </span>
-                        </label>
-                        <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 cursor-pointer">
-                            <input type="checkbox" className="mt-0.5" checked={formData.roundOff !== false}
-                                onChange={e => setField('roundOff', e.target.checked)} />
-                            <span>
-                                <span className="block text-sm font-semibold text-slate-800">Round the bill total to the rupee</span>
-                                <span className="block text-xs text-slate-500">The bill shows a round-off line, like most shops.</span>
-                            </span>
-                        </label>
-                    </div>
+                    <GstSettings formData={formData} setField={setField} savedSettings={settings} inventory={inventory} errors={taxErrors} />
                 )}
 
                 {/* Receipt tab */}

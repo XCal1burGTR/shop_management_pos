@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { invoke } from '../lib/ipc';
 import { PROFILES, FEATURES, featuresForProfile } from '../lib/profiles';
 import { gstinError, stateCodeFromGstin, INDIAN_STATES, GST_SCHEME } from '../lib/gst';
+import { SUGGESTED_RATES, makeTaxRate } from '../lib/tax';
 import { BRAND } from '../brand';
 import { cn } from '../utils/cn';
 
@@ -35,7 +36,7 @@ const SetupWizard = () => {
     const [done, setDone] = useState(false);
     const [showPw, setShowPw] = useState(false);
     const [f, setF] = useState({
-        storeType: '', storeName: '', phone: '', address: '', gstin: '', stateCode: '', gstScheme: GST_SCHEME.REGULAR,
+        storeType: '', storeName: '', phone: '', address: '', gstin: '', stateCode: '', gstRegistered: '', gstScheme: GST_SCHEME.REGULAR, pickedRates: [],
         logo: '', drugLicenceNo: '', adminPw: '', adminPw2: '', cashierName: '', cashierUser: '', cashierPw: '', receiptFormat: '80mm',
     });
     const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
@@ -46,14 +47,15 @@ const SetupWizard = () => {
     const errors = {
         storeType: !f.storeType ? 'Pick the kind of shop.' : '',
         storeName: !f.storeName.trim() ? 'Enter the shop name. It prints on every bill.' : '',
-        gstin: gstMsg,
+        gstRegistered: !f.gstRegistered ? 'Choose yes or no.' : '',
+        gstin: f.gstRegistered === 'yes' && !f.gstin.trim() ? 'Enter the GSTIN from the registration certificate.' : gstMsg,
         phone: f.phone && !/^[0-9+\-\s]{8,15}$/.test(f.phone) ? 'Enter a valid phone number.' : '',
         adminPw: f.adminPw.length < 8 ? 'Use at least 8 characters.' : '',
         adminPw2: f.adminPw2 !== f.adminPw ? 'The two passwords don’t match.' : '',
         cashierUser: !f.cashierUser.trim() ? 'Choose a username for billing.' : f.cashierUser.trim().toLowerCase() === 'administrator' ? 'That name is reserved.' : '',
         cashierPw: f.cashierPw.length < 6 ? 'Use at least 6 characters.' : '',
     };
-    const stepFields = [['storeType'], ['storeName', 'gstin', 'phone'], ['adminPw', 'adminPw2', 'cashierUser', 'cashierPw'], [], []];
+    const stepFields = [['storeType'], ['storeName', 'gstRegistered', 'gstin', 'phone'], ['adminPw', 'adminPw2', 'cashierUser', 'cashierPw'], [], []];
     const stepValid = (i) => stepFields[i].every((k) => !errors[k]);
     const show = (k) => (touched[k] || touched[`step${step}`]) && errors[k];
 
@@ -84,7 +86,12 @@ const SetupWizard = () => {
                 features: {},
                 storeName: f.storeName.trim(), phone: f.phone.trim(), address: f.address.trim(),
                 gstin: f.gstin.trim().toUpperCase(), stateCode: f.stateCode || stateCodeFromGstin(f.gstin),
-                gstScheme: f.gstScheme, logo: f.logo, drugLicenceNo: f.drugLicenceNo.trim(),
+                gstEnabled: f.gstRegistered === 'yes',
+                gstScheme: f.gstScheme,
+                taxRates: f.gstRegistered === 'yes' && f.gstScheme === GST_SCHEME.REGULAR
+                    ? SUGGESTED_RATES.filter((r) => f.pickedRates.includes(r.rate)).map((r) => ({ ...makeTaxRate(r.name, r.rate), rate: r.rate }))
+                    : [],
+                logo: f.logo, drugLicenceNo: f.drugLicenceNo.trim(),
                 ...(profile?.defaults || {}),
                 receiptFormat: f.receiptFormat,
             });
@@ -184,15 +191,47 @@ const SetupWizard = () => {
                                 <Field label="Phone" error={show('phone')}>
                                     <Input value={f.phone} inputMode="tel" onChange={(e) => set('phone', e.target.value)} onBlur={() => touch('phone')} placeholder="98xxxxxxxx" />
                                 </Field>
-                                <Field label="GST registration">
-                                    <Select value={f.gstScheme} onChange={(e) => set('gstScheme', e.target.value)}>
-                                        <option value={GST_SCHEME.REGULAR}>Regular (charge GST)</option>
-                                        <option value={GST_SCHEME.COMPOSITION}>Composition (no GST on bills)</option>
-                                    </Select>
+                                <Field label="Is the shop registered for GST?" required error={show('gstRegistered')} className="sm:col-span-2">
+                                    <div className="flex gap-2" role="radiogroup" aria-label="Is the shop registered for GST?">
+                                        {[['yes', 'Yes, registered'], ['no', 'No, not registered']].map(([v, label]) => (
+                                            <button key={v} type="button" role="radio" aria-checked={f.gstRegistered === v} onClick={() => set('gstRegistered', v)}
+                                                className={cn('flex-1 h-10 rounded-lg border text-sm font-medium', f.gstRegistered === v ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300')}>
+                                                {label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    {f.gstRegistered === 'no' && <p className="text-[11px] text-slate-500 mt-1">Bills will be plain bills with no GST. You can turn GST on later in Settings.</p>}
                                 </Field>
-                                <Field label="GSTIN" error={show('gstin')} hint="Optional. Leave blank if not registered.">
-                                    <Input value={f.gstin} maxLength={15} onChange={(e) => set('gstin', e.target.value.toUpperCase().replaceAll(' ', ''))} onBlur={() => touch('gstin')} placeholder="21ABCDE1234F1Z5" />
-                                </Field>
+                                {f.gstRegistered === 'yes' && (
+                                    <>
+                                        <Field label="Registration type">
+                                            <Select value={f.gstScheme} onChange={(e) => set('gstScheme', e.target.value)}>
+                                                <option value={GST_SCHEME.REGULAR}>Regular (charge GST)</option>
+                                                <option value={GST_SCHEME.COMPOSITION}>Composition (no GST on bills)</option>
+                                            </Select>
+                                        </Field>
+                                        <Field label="GSTIN" required error={show('gstin')}>
+                                            <Input value={f.gstin} maxLength={15} onChange={(e) => set('gstin', e.target.value.toUpperCase().replaceAll(' ', ''))} onBlur={() => touch('gstin')} placeholder="21ABCDE1234F1Z5" />
+                                        </Field>
+                                        {f.gstScheme === GST_SCHEME.REGULAR && (
+                                            <Field label="GST rates your products use" className="sm:col-span-2"
+                                                hint={f.pickedRates.length ? 'You can rename, change or add rates later in Settings > GST.' : 'None picked yet: bills carry no GST until you add rates in Settings > GST.'}>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {SUGGESTED_RATES.map((r) => {
+                                                        const on = f.pickedRates.includes(r.rate);
+                                                        return (
+                                                            <button key={r.rate} type="button" aria-pressed={on}
+                                                                onClick={() => set('pickedRates', on ? f.pickedRates.filter((x) => x !== r.rate) : [...f.pickedRates, r.rate])}
+                                                                className={cn('inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-full border', on ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-600')}>
+                                                                {on && <Check className="h-3 w-3" />}{r.name}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </Field>
+                                        )}
+                                    </>
+                                )}
                                 <Field label="State" hint="Used to decide CGST + SGST or IGST.">
                                     <Select value={f.stateCode || stateCodeFromGstin(f.gstin)} onChange={(e) => set('stateCode', e.target.value)}>
                                         <option value="">Choose state</option>
@@ -268,9 +307,10 @@ const SetupWizard = () => {
                             {[
                                 ['Shop type', profile?.label],
                                 ['Shop name', f.storeName],
-                                ['GSTIN', f.gstin || 'Not registered'],
+                                ['GST', f.gstRegistered === 'yes' ? f.gstin : 'Not registered'],
                                 ['State', INDIAN_STATES[f.stateCode || stateCodeFromGstin(f.gstin)] || 'Not set'],
-                                ['Bills', f.gstScheme === GST_SCHEME.COMPOSITION ? 'Bill of supply (no GST)' : 'Tax invoice with GST'],
+                                ['Bills', f.gstRegistered !== 'yes' ? 'Plain bill, no GST' : f.gstScheme === GST_SCHEME.COMPOSITION ? 'Bill of supply (no GST)' : f.pickedRates.length ? 'Tax invoice with GST' : 'No GST until rates are added'],
+                                ...(f.gstRegistered === 'yes' && f.gstScheme === GST_SCHEME.REGULAR ? [['GST rates', f.pickedRates.length ? [...f.pickedRates].sort((a, b) => a - b).map((n) => `${n}%`).join(', ') : 'None yet']] : []),
                                 ['Billing login', f.cashierUser],
                                 ['Receipt', { '80mm': '80 mm roll', '58mm': '58 mm roll', a4: 'A4' }[f.receiptFormat]],
                             ].map(([k, v]) => (

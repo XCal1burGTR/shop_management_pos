@@ -12,7 +12,7 @@
 // - Money is rounded to paise per line, and the grand total is rounded to the rupee with a
 //   visible round-off line.
 
-export const GST_SCHEME = Object.freeze({ REGULAR: 'regular', COMPOSITION: 'composition' });
+export const GST_SCHEME = Object.freeze({ REGULAR: 'regular', COMPOSITION: 'composition', NONE: 'none' });
 
 export const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
@@ -74,7 +74,7 @@ export const isValidHsn = (code) => hsnError(code) === '';
  *                    percent: % off every line. flat: rupees off what the customer pays.
  *                    Either way the taxable value drops and GST is recomputed on it.
  * @param {boolean} [p.pricesIncludeGst=false] true = prices are MRP-style, tax inside.
- * @param {string}  [p.scheme='regular'] 'regular' | 'composition'
+ * @param {string}  [p.scheme='regular'] 'regular' | 'composition' | 'none' (not registered: plain bill)
  * @param {string}  [p.sellerStateCode] two-digit state code of the shop
  * @param {string}  [p.placeOfSupply] two-digit state code of the buyer; defaults to seller
  * @param {boolean} [p.roundOff=true] round the grand total to the rupee
@@ -89,16 +89,18 @@ export const computeInvoice = ({
     roundOff = true,
 } = {}) => {
     const isComposition = scheme === GST_SCHEME.COMPOSITION;
+    const isNone = scheme === GST_SCHEME.NONE;
+    const noTax = isComposition || isNone;
     const pos = placeOfSupply || sellerStateCode || '';
-    const interState = !isComposition && Boolean(sellerStateCode && pos && sellerStateCode !== pos);
+    const interState = !noTax && Boolean(sellerStateCode && pos && sellerStateCode !== pos);
 
     // 1. Value of each line before any discount.
     const base = items.map((item) => {
         const quantity = Number(item.quantity) || 0;
         const price = Number(item.price) || 0;
-        const rate = isComposition ? 0 : Math.max(0, Number(item.gstRate) || 0);
+        const rate = noTax ? 0 : Math.max(0, Number(item.gstRate) || 0);
         const gross = price * quantity; // what the price list says for this line
-        const taxable = isComposition || !pricesIncludeGst ? gross : gross / (1 + rate / 100);
+        const taxable = noTax || !pricesIncludeGst ? gross : gross / (1 + rate / 100);
         const customerValue = taxable * (1 + rate / 100);
         return { item, quantity, price, rate, gross, taxable, customerValue };
     });
@@ -159,14 +161,14 @@ export const computeInvoice = ({
     }
 
     return {
-        scheme: isComposition ? GST_SCHEME.COMPOSITION : GST_SCHEME.REGULAR,
-        documentTitle: isComposition ? 'BILL OF SUPPLY' : 'TAX INVOICE',
-        pricesIncludeGst: Boolean(pricesIncludeGst) && !isComposition,
+        scheme: isComposition ? GST_SCHEME.COMPOSITION : (isNone ? GST_SCHEME.NONE : GST_SCHEME.REGULAR),
+        documentTitle: isComposition ? 'BILL OF SUPPLY' : (isNone ? 'BILL' : 'TAX INVOICE'),
+        pricesIncludeGst: Boolean(pricesIncludeGst) && !noTax,
         sellerStateCode: sellerStateCode || '',
         placeOfSupply: pos,
         interState,
         lines,
-        hsnSummary: [...summaryMap.values()],
+        hsnSummary: isNone ? [] : [...summaryMap.values()],
         totals: {
             preDiscountTotal: round2(preDiscountTotal),
             discountAmount: round2(Math.max(0, preDiscountTotal - total)),

@@ -7,12 +7,14 @@ import { Input } from '../components/ui/Input';
 import { Modal, ModalBody, ModalFooter } from '../components/ui/Modal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { gstinError } from '../lib/gst';
+import { chargesGst } from '../lib/tax';
 
 const EMPTY = { id: null, name: '', phone: '', gstin: '', address: '' };
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 
 const Customers = () => {
-    const { customers, upsertCustomer, deleteCustomer } = useShop();
+    const { customers, upsertCustomer, deleteCustomer, settings } = useShop();
+    const showGst = chargesGst(settings);
     const { toast } = useToast();
     const [q, setQ] = useState('');
     const [edit, setEdit] = useState(null);
@@ -46,7 +48,7 @@ const Customers = () => {
             <div className="flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between">
                 <div className="relative w-full sm:max-w-sm">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, phone or GSTIN" className="pl-9" aria-label="Search customers" />
+                    <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={showGst ? 'Search by name, phone or GSTIN' : 'Search by name or phone'} className="pl-9" aria-label="Search customers" />
                 </div>
                 <Button onClick={() => { setEdit({ ...EMPTY }); setTouched(false); }}><Plus className="h-4 w-4" /> Add customer</Button>
             </div>
@@ -62,7 +64,7 @@ const Customers = () => {
                             <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                                 <tr>
                                     <th className="text-left px-4 py-2.5">Customer</th>
-                                    <th className="text-left px-4 py-2.5">GSTIN</th>
+                                    {showGst && <th className="text-left px-4 py-2.5">GSTIN</th>}
                                     <th className="text-right px-4 py-2.5">Bills</th>
                                     <th className="text-right px-4 py-2.5">Spent</th>
                                     <th className="text-left px-4 py-2.5">Last bill</th>
@@ -73,7 +75,7 @@ const Customers = () => {
                                 {list.map((c) => (
                                     <tr key={c.id}>
                                         <td className="px-4 py-2.5"><p className="font-medium text-slate-900">{c.name || 'No name'}</p><p className="text-xs text-slate-500">{c.phone}</p></td>
-                                        <td className="px-4 py-2.5 text-xs font-mono text-slate-600">{c.gstin || '—'}</td>
+                                        {showGst && <td className="px-4 py-2.5 text-xs font-mono text-slate-600">{c.gstin || '—'}</td>}
                                         <td className="px-4 py-2.5 text-right">{c.bills || 0}</td>
                                         <td className="px-4 py-2.5 text-right">₹{(c.totalSpent || 0).toFixed(2)}</td>
                                         <td className="px-4 py-2.5 text-xs text-slate-500">{fmtDate(c.lastBillAt)}</td>
@@ -93,7 +95,7 @@ const Customers = () => {
                 {edit && (
                     <>
                         <ModalBody className="space-y-3">
-                            {[['name', 'Name', 'e.g. Priya Das'], ['phone', 'Phone', '98xxxxxxxx'], ['gstin', 'GSTIN (business customers)', '21ABCDE1234F1Z5'], ['address', 'Address', 'Optional']].map(([k, label, ph]) => (
+                            {[['name', 'Name', 'e.g. Priya Das'], ['phone', 'Phone', '98xxxxxxxx'], ['gstin', 'GSTIN (business customers)', '21ABCDE1234F1Z5'], ['address', 'Address', 'Optional']].filter(([k]) => showGst || k !== 'gstin').map(([k, label, ph]) => (
                                 <div key={k} className="space-y-1">
                                     <label htmlFor={`cust-${k}`} className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide">{label}</label>
                                     <Input id={`cust-${k}`} value={edit[k] || ''} placeholder={ph}

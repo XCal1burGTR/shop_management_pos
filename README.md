@@ -230,6 +230,22 @@ on or off later in Settings → Shop type:
 An install upgraded from an old version is treated as Mobile and electronics, which keeps the
 recharge screens it had before.
 
+### GST set-up
+
+Settings → GST holds everything about tax, and new bills read it from there:
+
+- **Registered for GST** on or off. Off means plain bills: no GST, HSN or GSTIN on products, the
+  cart, bills, receipts or the customer list.
+- **Registration type:** regular (tax invoice) or composition (bill of supply, no GST charged).
+- **GST rates:** the shop's own list of rates, each a name and a percent. Nothing is preset; the
+  common slabs are offered as one-tap suggestions. Each product picks one of these rates, and the
+  bill uses that rate's current percent, so editing a rate in Settings changes new bills.
+  If GST is on but no rates are set up, bills carry no GST.
+- Changes apply when the shop presses Save. Bills already made keep the tax they were issued with.
+
+An install upgraded from before this setting existed keeps billing as it did: GST stays on if it
+had a GSTIN or taxed products, and its rate list is made from the rates its products already use.
+
 ### Licensing and trial
 
 New installs run a 14-day trial. After that, billing pauses until a licence key is entered in

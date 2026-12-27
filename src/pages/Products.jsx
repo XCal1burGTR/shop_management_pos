@@ -10,6 +10,8 @@ import { ColorPicker } from '../components/ui/ColorPicker';
 import { Plus, Trash2, Edit, X, Package, CheckCircle2, Sparkles, Save, History, Search, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import PropTypes from 'prop-types';
 import { hsnError } from '../lib/gst';
+import { chargesGst, getTaxRates, findTaxRate } from '../lib/tax';
+import { Select } from '../components/ui/Select';
 import { cn } from '../utils/cn';
 import { ProductExtraFields, SizeColourGenerator } from '../components/products/ProductExtraFields';
 import { useToast } from '../context/ToastContext';
@@ -62,6 +64,8 @@ const makeUniqueCode = (base, takenCodes) => {
 // ── Sub-components for Catalog and Logs ──────────────────────────────────────
 
 const CatalogTab = ({ inventory, openEdit, setDeleteConfirm }) => {
+    const { settings } = useShop();
+    const showGst = chargesGst(settings);
     if (inventory.length === 0) {
         return (
             <EmptyState
@@ -78,7 +82,7 @@ const CatalogTab = ({ inventory, openEdit, setDeleteConfirm }) => {
                 <tr>
                     <th className="px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide">Product</th>
                     <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide text-center">Stock</th>
-                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide hidden sm:table-cell">Price / GST</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide hidden sm:table-cell">{showGst ? 'Price / GST' : 'Price'}</th>
                     <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide hidden lg:table-cell">Variants</th>
                     <th className="px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wide text-right">Actions</th>
                 </tr>
@@ -95,7 +99,7 @@ const CatalogTab = ({ inventory, openEdit, setDeleteConfirm }) => {
                                     <span className="font-medium text-slate-800">{item.name}</span>
                                     {item.isVariablePrice && <Badge variant="purple">Service</Badge>}
                                 </div>
-                                {item.hsnCode && (
+                                {item.hsnCode && showGst && (
                                     <p className="text-[10px] text-slate-400 mt-0.5">HSN: {item.hsnCode}</p>
                                 )}
                             </td>
@@ -119,7 +123,9 @@ const CatalogTab = ({ inventory, openEdit, setDeleteConfirm }) => {
                                     return (
                                         <div>
                                             <p className="text-sm font-semibold text-slate-800">₹{(item.price || 0).toFixed(2)}</p>
-                                            {(item.gstRate || 0) > 0 && <p className="text-[10px] text-slate-400">GST {item.gstRate}%</p>}
+                                            {showGst && !item.isVariablePrice && (findTaxRate(item, settings)
+                                                ? <p className="text-[10px] text-slate-400">{findTaxRate(item, settings).name}</p>
+                                                : <p className="text-[10px] font-semibold text-amber-600">No GST rate</p>)}
                                         </div>
                                     );
                                 })()}
@@ -463,7 +469,10 @@ const VariantAccordionRow = ({
     isEditMode = false,
     productId = null,
 }) => {
-    const { inventory: allProducts, features } = useShop();
+    const { inventory: allProducts, features, settings } = useShop();
+    const showGst = chargesGst(settings);
+    const rates = getTaxRates(settings);
+    const chosenRate = findTaxRate(row, settings);
     const barcodeTaken = findBarcodeOwner(allProducts, row.barcode, productId, row.name.trim() || 'Default');
     const margin = !isVariablePrice && row.sellingPrice ? (Number.parseFloat(row.sellingPrice) || 0) - (row.avgCost || 0) : null;
     const rowId = row.id;
@@ -616,7 +625,7 @@ const VariantAccordionRow = ({
                 </div>
             )}
 
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className={cn('grid gap-1.5', showGst ? 'grid-cols-3' : 'grid-cols-2')}>
                 <div className="space-y-1">
                     <label htmlFor={`vprice-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Price ₹</label>
                     <Input
@@ -638,16 +647,24 @@ const VariantAccordionRow = ({
                         className="h-8 text-xs text-center"
                     />
                 </div>
-                <div className="space-y-1">
-                    <label htmlFor={`vgst-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">GST %</label>
-                    <Input
-                        id={`vgst-${rowId}`}
-                        type="number" placeholder="0" min="0"
-                        value={row.gstRate}
-                        onChange={e => updateRow(rowId, 'gstRate', e.target.value)}
-                        className="h-8 text-xs text-center"
-                    />
-                </div>
+                {showGst && (
+                    <div className="space-y-1">
+                        <label htmlFor={`vgst-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">GST</label>
+                        <Select
+                            id={`vgst-${rowId}`}
+                            value={chosenRate?.id || ''}
+                            onChange={e => {
+                                const picked = rates.find(r => r.id === e.target.value);
+                                updateRow(rowId, 'taxRateId', picked?.id || '');
+                                updateRow(rowId, 'gstRate', picked ? String(picked.rate) : '');
+                            }}
+                            className={cn('h-8 text-xs', !chosenRate && 'border-amber-300')}
+                        >
+                            <option value="">Pick a rate</option>
+                            {rates.map(r => <option key={r.id} value={r.id}>{r.name} ({r.rate}%)</option>)}
+                        </Select>
+                    </div>
+                )}
             </div>
 
             <VariantMarginFooter
@@ -682,6 +699,7 @@ const EditProductModal = ({
     removeEditVariantRow,
     handleSaveEdit
 }) => {
+    const showGst = chargesGst(useShop().settings);
     if (!editingProduct) return null;
 
     return (
@@ -696,7 +714,7 @@ const EditProductModal = ({
                             onChange={e => setEditingProduct({ ...editingProduct, name: e.target.value })}
                         />
                     </div>
-                    <div className="space-y-1.5">
+                    {showGst && <div className="space-y-1.5">
                         <label htmlFor="editHsnCode" className="block text-xs font-semibold text-slate-500 uppercase tracking-wide">HSN Code</label>
                         <Input
                             id="editHsnCode"
@@ -708,7 +726,7 @@ const EditProductModal = ({
                             onChange={e => setEditingProduct({ ...editingProduct, hsnCode: e.target.value.replaceAll(/\D/g, '') })}
                         />
                         {hsnError(editingProduct.hsnCode) && <p className="text-[11px] text-rose-600">{hsnError(editingProduct.hsnCode)}</p>}
-                    </div>
+                    </div>}
                     <div className="space-y-1.5 col-span-2">
                         <label htmlFor="editDesc" className="block text-xs font-semibold text-slate-500 uppercase tracking-wide">Description</label>
                         <textarea
@@ -792,6 +810,7 @@ const AddProductForm = ({
     productExtra,
     setProductExtra,
     generateVariants,
+    showGst,
 }) => (
     <Card className="h-fit">
         <CardHeader className="border-b border-slate-100">
@@ -827,7 +846,7 @@ const AddProductForm = ({
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 items-end">
-                    <div className="space-y-1.5">
+                    {showGst && <div className="space-y-1.5">
                         <label htmlFor="hsnCode" className="block text-xs font-semibold text-slate-500 uppercase tracking-wide">HSN Code</label>
                         <Input
                             id="hsnCode"
@@ -841,7 +860,7 @@ const AddProductForm = ({
                         {hsnError(hsnCode)
                             ? <p className="text-[11px] text-rose-600">{hsnError(hsnCode)}</p>
                             : <p className="text-[11px] text-slate-400">From the supplier’s bill or the GST portal. Leave blank if unsure.</p>}
-                    </div>
+                    </div>}
                     <div className="space-y-1.5">
                         <span className="block text-xs font-semibold text-slate-500 uppercase tracking-wide">Service</span>
                         <label htmlFor="isVariable" className={`flex items-center gap-2 h-10 px-3 rounded-lg border cursor-pointer transition-colors ${isVariablePrice ? 'bg-indigo-50 border-indigo-200' : 'bg-slate-50 border-slate-100'} ${isExisting ? 'opacity-50 cursor-not-allowed' : ''}`}>
@@ -920,6 +939,7 @@ const AddProductForm = ({
 );
 
 AddProductForm.propTypes = {
+    showGst: PropTypes.bool,
     productExtra: PropTypes.object.isRequired,
     setProductExtra: PropTypes.func.isRequired,
     generateVariants: PropTypes.func.isRequired,
@@ -971,6 +991,7 @@ DeleteProductModal.propTypes = {
 
 const Products = () => {
     const { inventory, stockLogs, saveProductWithVariants, editProductFull, deleteProduct, settings, features } = useShop();
+    const showGst = chargesGst(settings);
     const { toast } = useToast();
 
     // ── Form state ─────────────────────────────────────────────────────────────
@@ -981,7 +1002,7 @@ const Products = () => {
     const [isVariablePrice, setIsVariablePrice] = useState(false);
     const [productExtra, setProductExtra] = useState({});
     const [variantRows, setVariantRows] = useState([
-        { id: 1, name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '0', minStockAlert: '5' }
+        { id: 1, name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '', taxRateId: '', minStockAlert: '5' }
     ]);
 
     // ── Derived ────────────────────────────────────────────────────────────────
@@ -1011,7 +1032,7 @@ const Products = () => {
                 const hasSomeData = r.name.trim() || r.quantity || r.sellingPrice || r.variantCode;
                 return hasSomeData ? { ...r, _collapsed: true } : r;
             }),
-            { id: Date.now(), name: '', variantCode: '', _codeIsAuto: true, _collapsed: false, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '0', minStockAlert: '5' },
+            { id: Date.now(), name: '', variantCode: '', _codeIsAuto: true, _collapsed: false, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '', taxRateId: '', minStockAlert: '5' },
         ]);
     };
 
@@ -1020,7 +1041,7 @@ const Products = () => {
         const first = variantRows[0] || {};
         setVariantRows(names.map((name, i) => ({
             id: Date.now() + i, name, variantCode: '', _codeIsAuto: true, _collapsed: false, variantColor: '', variantDescription: '',
-            quantity: '', totalCost: '', sellingPrice: first.sellingPrice || '', gstRate: first.gstRate || '0', mrp: first.mrp || '', minStockAlert: first.minStockAlert || '5',
+            quantity: '', totalCost: '', sellingPrice: first.sellingPrice || '', gstRate: first.gstRate || '', taxRateId: first.taxRateId || '', mrp: first.mrp || '', minStockAlert: first.minStockAlert || '5',
         })));
         toast({ title: `${names.length} variants ready`, description: 'Add quantity and cost to each, then save.', type: 'success' });
     };
@@ -1074,28 +1095,30 @@ const Products = () => {
                         quantity: '',
                         totalCost: '',
                         sellingPrice: String(vObj.price ?? matchedProduct.price ?? ''),
-                        gstRate: String(vObj.gstRate ?? matchedProduct.gstRate ?? '0'),
+                        gstRate: String(vObj.gstRate ?? matchedProduct.gstRate ?? ''),
+                        taxRateId: vObj.taxRateId || '',
                         minStockAlert: String(vObj.minStockAlert ?? matchedProduct.minStockAlert ?? '5'),
                     };
                 }));
             } else {
-                setVariantRows([{ id: 1, name: '', variantCode: '', variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: String(matchedProduct.price ?? ''), gstRate: String(matchedProduct.gstRate ?? '0'), minStockAlert: String(matchedProduct.minStockAlert ?? '5') }]);
+                setVariantRows([{ id: 1, name: '', variantCode: '', variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: String(matchedProduct.price ?? ''), gstRate: String(matchedProduct.gstRate ?? ''), taxRateId: matchedProduct.taxRateId || '', minStockAlert: String(matchedProduct.minStockAlert ?? '5') }]);
             }
         } else {
             setHsnCode(''); setHsnIsAuto(true); setDescription(''); setIsVariablePrice(false); setProductExtra({});
-            setVariantRows([{ id: Date.now(), name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '0', minStockAlert: '5' }]);
+            setVariantRows([{ id: Date.now(), name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '', taxRateId: '', minStockAlert: '5' }]);
         }
     }, [matchedProduct?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const resetForm = () => {
         setProductName(''); setHsnCode(''); setHsnIsAuto(true); setDescription(''); setIsVariablePrice(false); setProductExtra({});
-        setVariantRows([{ id: Date.now(), name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '0', minStockAlert: '5' }]);
+        setVariantRows([{ id: Date.now(), name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '', taxRateId: '', minStockAlert: '5' }]);
     };
 
     const handleSave = () => {
         const name = productName.trim();
         if (!name) { toast({ title: 'Enter a product name', type: 'error' }); return; }
-        if (hsnError(hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(hsnCode), type: 'error' }); return; }
+        if (showGst && hsnError(hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(hsnCode), type: 'error' }); return; }
+        if (showGst && !isVariablePrice && variantRows.some(r => !findTaxRate(r, settings))) { toast({ title: 'Pick a GST rate', description: 'Choose a GST rate for each variant. For items without GST, add a Nil / exempt rate in Settings > GST.', type: 'error' }); return; }
         const dupRow = variantRows.find(r => findBarcodeOwner(inventory, r.barcode, matchedProduct?.id ?? null, r.name.trim() || 'Default'));
         if (dupRow) { toast({ title: 'Barcode already in use', description: `Change the barcode for ${dupRow.name || 'this item'}.`, type: 'error' }); return; }
         const mrpProblem = findMrpProblem(variantRows, settings, features);
@@ -1165,7 +1188,8 @@ const Products = () => {
                 addQty: '',
                 totalCost: '',
                 sellingPrice: String(vObj.price ?? item.price ?? ''),
-                gstRate: String(vObj.gstRate ?? item.gstRate ?? '0'),
+                gstRate: String(vObj.gstRate ?? item.gstRate ?? ''),
+                taxRateId: vObj.taxRateId || '',
                 minStockAlert: String(vObj.minStockAlert ?? item.minStockAlert ?? '5'),
                 isNew: false,
             };
@@ -1181,7 +1205,7 @@ const Products = () => {
         }
         setEditVariantRows(prev => [...prev, {
             id: Date.now(), name: '', variantCode: '', variantColor: '', variantDescription: '', currentStock: 0, avgCost: 0,
-            addQty: '', totalCost: '', sellingPrice: '', gstRate: '0', minStockAlert: '5', isNew: true,
+            addQty: '', totalCost: '', sellingPrice: '', gstRate: '', taxRateId: '', minStockAlert: '5', isNew: true,
         }]);
     };
 
@@ -1192,7 +1216,8 @@ const Products = () => {
 
     const handleSaveEdit = () => {
         if (!editingProduct.name.trim()) { toast({ title: 'Product name required', type: 'error' }); return; }
-        if (hsnError(editingProduct.hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(editingProduct.hsnCode), type: 'error' }); return; }
+        if (showGst && hsnError(editingProduct.hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(editingProduct.hsnCode), type: 'error' }); return; }
+        if (showGst && !editingProduct.isVariablePrice && editVariantRows.some(r => !findTaxRate(r, settings))) { toast({ title: 'Pick a GST rate', description: 'Choose a GST rate for each variant. For items without GST, add a Nil / exempt rate in Settings > GST.', type: 'error' }); return; }
         const dupEdit = editVariantRows.find(r => findBarcodeOwner(inventory, r.barcode, editingProduct.id, r.name.trim() || 'Default'));
         if (dupEdit) { toast({ title: 'Barcode already in use', description: `Change the barcode for ${dupEdit.name || 'this item'}.`, type: 'error' }); return; }
         const mrpIssue = findMrpProblem(editVariantRows, settings, features);
@@ -1233,6 +1258,7 @@ const Products = () => {
                 {/* ── Left: Unified Form ── */}
                 <div className="xl:col-span-1">
                     <AddProductForm
+                        showGst={showGst}
                         isExisting={isExisting}
                         productName={productName}
                         setProductName={setProductName}

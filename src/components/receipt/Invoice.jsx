@@ -29,7 +29,8 @@ const S = {
 };
 
 export const A4Invoice = ({ m, settings }) => {
-    const showTax = !m.isComposition;
+    const showTax = !m.isComposition && !m.isUnregistered;
+    const showHsn = !m.isUnregistered; // plain bills from a shop that isn't GST registered
     const taxCols = showTax ? (m.interState ? ['IGST'] : ['CGST', 'SGST']) : [];
     return (
         <div style={S.page}>
@@ -42,7 +43,7 @@ export const A4Invoice = ({ m, settings }) => {
                         {(settings.phone || settings.email) && (
                             <p style={S.sub}>{[settings.phone && `Tel: ${settings.phone}`, settings.email].filter(Boolean).join('  |  ')}</p>
                         )}
-                        {settings.gstin && <p style={{ ...S.sub, fontWeight: '700' }}>GSTIN: {settings.gstin}</p>}
+                        {settings.gstin && showHsn && <p style={{ ...S.sub, fontWeight: '700' }}>GSTIN: {settings.gstin}</p>}
                         {settings.drugLicenceNo && <p style={S.sub}>Drug Lic. No: {settings.drugLicenceNo}</p>}
                     </div>
                 </div>
@@ -51,7 +52,7 @@ export const A4Invoice = ({ m, settings }) => {
                     <p style={S.meta}><b>{m.isReturn ? 'Credit note #' : 'Invoice #'}:</b> {m.id}</p>
                     {m.refOrderId && <p style={S.meta}><b>Against invoice:</b> {m.refOrderId}</p>}
                     <p style={S.meta}><b>Date:</b> {m.date} {m.time}</p>
-                    {m.placeOfSupply && <p style={S.meta}><b>Place of supply:</b> {stateLabel(m.placeOfSupply)}</p>}
+                    {m.placeOfSupply && showHsn && <p style={S.meta}><b>Place of supply:</b> {stateLabel(m.placeOfSupply)}</p>}
                     {m.status === 'cancelled' && <p style={{ ...S.meta, color: '#dc2626', fontWeight: '700' }}>CANCELLED</p>}
                 </div>
             </div>
@@ -75,10 +76,10 @@ export const A4Invoice = ({ m, settings }) => {
                     <tr>
                         <th style={S.th}>#</th>
                         <th style={S.th}>Description</th>
-                        <th style={S.th}>HSN</th>
+                        {showHsn && <th style={S.th}>HSN</th>}
                         <th style={S.thR}>Qty</th>
                         <th style={S.thR}>Rate</th>
-                        <th style={S.thR}>Taxable</th>
+                        <th style={S.thR}>{showTax ? 'Taxable' : 'Amount'}</th>
                         {taxCols.map((c) => <th key={c} style={S.thR}>{c}</th>)}
                         <th style={S.thR}>Total</th>
                     </tr>
@@ -95,7 +96,7 @@ export const A4Invoice = ({ m, settings }) => {
                                 {l.warrantyUntil && <div style={{ fontSize: '10px', color: '#666' }}>Warranty till {l.warrantyUntil}</div>}
                                 {l.mrp > 0 && <div style={{ fontSize: '10px', color: '#666' }}>MRP ₹{Number(l.mrp).toFixed(2)}</div>}
                             </td>
-                            <td style={{ ...S.td, fontSize: '10px', color: '#555' }}>{l.hsnCode || '—'}</td>
+                            {showHsn && <td style={{ ...S.td, fontSize: '10px', color: '#555' }}>{l.hsnCode || '—'}</td>}
                             <td style={S.tdR}>{l.quantity}{l.unit && l.unit !== 'pcs' ? ` ${l.unit}` : ''}</td>
                             <td style={S.tdR}>{rs(l.price)}</td>
                             <td style={S.tdR}>{rs(l.taxableValue)}</td>
@@ -113,7 +114,7 @@ export const A4Invoice = ({ m, settings }) => {
                     {m.totals.discountAmount > 0 && (
                         <div style={{ ...S.row, color: '#16a34a' }}><span>Discount (included above)</span><span>−{rs(m.totals.discountAmount)}</span></div>
                     )}
-                    <div style={S.row}><span>Taxable value</span><span>{rs(m.totals.taxableValue)}</span></div>
+                    <div style={S.row}><span>{showTax ? 'Taxable value' : 'Subtotal'}</span><span>{rs(m.totals.taxableValue)}</span></div>
                     {showTax && m.interState && <div style={S.row}><span>IGST</span><span>{rs(m.totals.igst)}</span></div>}
                     {showTax && !m.interState && <div style={S.row}><span>CGST</span><span>{rs(m.totals.cgst)}</span></div>}
                     {showTax && !m.interState && <div style={S.row}><span>SGST</span><span>{rs(m.totals.sgst)}</span></div>}
@@ -198,14 +199,15 @@ const n2 = (n) => (Number(n) || 0).toFixed(2);
 
 export const ThermalReceipt = ({ m, settings, width }) => {
     const t = T(width);
-    const showTax = !m.isComposition;
+    const showTax = !m.isComposition && !m.isUnregistered;
+    const showHsn = !m.isUnregistered; // plain bills from a shop that isn't GST registered
     return (
         <div style={t.page}>
             <div style={t.center}>
                 <div style={t.big}>{settings.storeName || 'My Store'}</div>
                 {settings.address && <div>{settings.address}</div>}
                 {settings.phone && <div>Ph: {settings.phone}</div>}
-                {settings.gstin && <div>GSTIN: {settings.gstin}</div>}
+                {settings.gstin && showHsn && <div>GSTIN: {settings.gstin}</div>}
                 {settings.drugLicenceNo && <div>DL: {settings.drugLicenceNo}</div>}
                 <div style={{ fontWeight: '700', marginTop: '3px' }}>{m.title}</div>
             </div>
@@ -228,7 +230,7 @@ export const ThermalReceipt = ({ m, settings, width }) => {
                     {l.warrantyUntil && <div style={{ fontSize: '0.9em' }}>Warranty till {l.warrantyUntil}</div>}
                     {l.mrp > 0 && <div style={{ fontSize: '0.85em' }}>MRP {n2(l.mrp)}</div>}
                     <div style={t.row}>
-                        <span>{l.quantity}{l.unit && l.unit !== 'pcs' ? l.unit : ''} x {n2(l.price)}{l.hsnCode ? `  HSN ${l.hsnCode}` : ''}</span>
+                        <span>{l.quantity}{l.unit && l.unit !== 'pcs' ? l.unit : ''} x {n2(l.price)}{l.hsnCode && showHsn ? `  HSN ${l.hsnCode}` : ''}</span>
                         <span>{n2(l.lineTotal)}</span>
                     </div>
                     {showTax && l.gstRate > 0 && <div style={{ fontSize: '0.85em' }}>GST {l.gstRate}%</div>}
@@ -236,7 +238,7 @@ export const ThermalReceipt = ({ m, settings, width }) => {
             ))}
             <div style={t.hr} />
             {m.totals.discountAmount > 0 && <div style={t.row}><span>Discount</span><span>-{n2(m.totals.discountAmount)}</span></div>}
-            <div style={t.row}><span>Taxable</span><span>{n2(m.totals.taxableValue)}</span></div>
+            <div style={t.row}><span>{showTax ? 'Taxable' : 'Subtotal'}</span><span>{n2(m.totals.taxableValue)}</span></div>
             {showTax && m.interState && <div style={t.row}><span>IGST</span><span>{n2(m.totals.igst)}</span></div>}
             {showTax && !m.interState && <div style={t.row}><span>CGST</span><span>{n2(m.totals.cgst)}</span></div>}
             {showTax && !m.interState && <div style={t.row}><span>SGST</span><span>{n2(m.totals.sgst)}</span></div>}

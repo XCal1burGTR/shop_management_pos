@@ -5,6 +5,7 @@ import { BRAND } from '../brand';
 import { getFeatures } from '../lib/profiles';
 import { addBatch, allocateFefo, restockBatches } from '../lib/stock';
 import { computeInvoice, stateCodeFromGstin, GST_SCHEME } from '../lib/gst';
+import { gstMode, rateFor, migrateTaxSettings } from '../lib/tax';
 
 const ShopContext = createContext();
 
@@ -71,6 +72,8 @@ export const ShopProvider = ({ children }) => {
         footerMessage: 'Thank you for shopping with us!',
         softwareCredit: BRAND.billCredit, // line under the footer on bills; '' hides it
         // GST
+        gstEnabled: false,               // GST registered? Off = plain bills, no GST anywhere
+        taxRates: [],                    // [{ id, name, rate }]: the only source of GST rates
         gstScheme: GST_SCHEME.REGULAR,   // 'regular' | 'composition'
         stateCode: '',                   // shop's state, for place of supply
         pricesIncludeGst: false,         // true = MRP-style prices, tax inside
@@ -115,7 +118,12 @@ export const ShopProvider = ({ children }) => {
                 setNeedsSetup(!set && (!Array.isArray(inv) || inv.length === 0) && (!Array.isArray(ord) || ord.length === 0));
 
                 if (Array.isArray(inv)) setInventory(inv);
-                if (set) setSettings(prev => ({ ...prev, ...set }));
+                if (set) {
+                    // Settings from before GST was configurable: keep billing as before
+                    const migrated = migrateTaxSettings(set, Array.isArray(inv) ? inv : []);
+                    if (migrated !== set && ipcRenderer) ipcRenderer.send('save-data', 'settings', migrated);
+                    setSettings(prev => ({ ...prev, ...migrated }));
+                }
                 if (Array.isArray(stkl)) setStockLogs(stkl);
                 setOrders(Array.isArray(ord) ? ord : []);
                 if (Array.isArray(cred)) setCredits(cred);
@@ -445,7 +453,7 @@ export const ShopProvider = ({ children }) => {
 
                 const newAvgCost = calculateNewAvgCost(old.quantity || 0, old.avgCost || 0, qty, cost);
 
-                updatedVariants[vKey] = { ...old, ...(row.extra || {}), quantity: (old.quantity || 0) + qty, avgCost: newAvgCost, price: sp, gstRate: gr, code: vCode, barcode: (row.barcode ?? old.barcode ?? '').trim(), color: vColor, description: vDesc, minStockAlert: vMinStock };
+                updatedVariants[vKey] = { ...old, ...(row.extra || {}), quantity: (old.quantity || 0) + qty, avgCost: newAvgCost, price: sp, gstRate: gr, taxRateId: row.taxRateId || '', code: vCode, barcode: (row.barcode ?? old.barcode ?? '').trim(), color: vColor, description: vDesc, minStockAlert: vMinStock };
                 if (row.batchNo && qty > 0) updatedVariants[vKey].batches = addBatch(old.batches, { batchNo: row.batchNo.trim(), expiry: row.expiry || '', quantity: qty, cost });
 
                 if (qty > 0) {
@@ -479,7 +487,7 @@ export const ShopProvider = ({ children }) => {
                 const cost = Number.parseFloat(row.unitCost) || 0;
                 const sp = Number.parseFloat(row.sellingPrice) || 0;
                 const gr = Number.parseFloat(row.gstRate) || 0;
-                productVariants[vKey] = { ...(row.extra || {}), quantity: qty, avgCost: cost, price: sp, gstRate: gr, code: row.variantCode || '', barcode: (row.barcode || '').trim(), color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
+                productVariants[vKey] = { ...(row.extra || {}), quantity: qty, avgCost: cost, price: sp, gstRate: gr, taxRateId: row.taxRateId || '', code: row.variantCode || '', barcode: (row.barcode || '').trim(), color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
                 if (row.batchNo && qty > 0) productVariants[vKey].batches = addBatch([], { batchNo: row.batchNo.trim(), expiry: row.expiry || '', quantity: qty, cost });
                 totalQty += qty; totalVal += qty * cost;
                 if (i === 0) { firstPrice = sp; firstGst = gr; }
@@ -539,7 +547,7 @@ export const ShopProvider = ({ children }) => {
 
             const newAvgCost = calculateNewAvgCost(oldQty, oldAvgCost, qty, cost);
 
-            newVariants[vKey] = { ...(typeof existingVariant === 'object' ? existingVariant : {}), ...(row.extra || {}), quantity: oldQty + qty, avgCost: newAvgCost, price: sp, gstRate: gr, code: row.variantCode || '', barcode: (row.barcode || '').trim(), color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
+            newVariants[vKey] = { ...(typeof existingVariant === 'object' ? existingVariant : {}), ...(row.extra || {}), quantity: oldQty + qty, avgCost: newAvgCost, price: sp, gstRate: gr, taxRateId: row.taxRateId || '', code: row.variantCode || '', barcode: (row.barcode || '').trim(), color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
             if (row.batchNo && qty > 0) newVariants[vKey].batches = addBatch(existingVariant?.batches, { batchNo: row.batchNo.trim(), expiry: row.expiry || '', quantity: qty, cost });
 
             if (qty > 0) {
@@ -642,10 +650,11 @@ export const ShopProvider = ({ children }) => {
     /** Work out the invoice for a cart with the shop's GST settings. */
     const buildInvoice = (cartItems, discountDetails = DEFAULT_DISCOUNT, placeOfSupply = '') =>
         computeInvoice({
-            items: cartItems,
+            // the rate always comes from Settings -> GST, by the product's chosen rate
+            items: cartItems.map((i) => ({ ...i, gstRate: rateFor(i, settings) })),
             discount: discountDetails,
             pricesIncludeGst: Boolean(settings.pricesIncludeGst),
-            scheme: settings.gstScheme || GST_SCHEME.REGULAR,
+            scheme: gstMode(settings),
             sellerStateCode: getSellerStateCode(),
             placeOfSupply,
             roundOff: settings.roundOff !== false,
