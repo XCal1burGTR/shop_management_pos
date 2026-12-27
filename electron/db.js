@@ -18,6 +18,8 @@ export const COLLECTIONS = {
     orders: { table: 'orders', order: 'desc' },
     credits: { table: 'credits', order: 'desc' },
     stockLogs: { table: 'stock_logs', order: 'desc' },
+    purchases: { table: 'purchases', order: 'desc' },
+    customers: { table: 'customers', order: 'asc' },
 };
 
 const nowIso = () => new Date().toISOString();

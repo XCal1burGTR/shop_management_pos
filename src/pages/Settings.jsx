@@ -5,7 +5,7 @@ import { Input } from '../components/ui/Input';
 import { Modal, ModalBody, ModalFooter } from '../components/ui/Modal';
 import {
     Save, Upload, Building, Phone, Mail, FileText,
-    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User, KeyRound, Printer, DatabaseBackup
+    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User, KeyRound, Printer, DatabaseBackup, Store
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { cn } from '../utils/cn';
@@ -16,6 +16,7 @@ import { Select } from '../components/ui/Select';
 import { LicencePanel } from '../components/licence/LicencePanel';
 import { PrinterSettings } from '../components/settings/PrinterSettings';
 import { BackupSettings } from '../components/settings/BackupSettings';
+import { ShopTypeSettings } from '../components/settings/ShopTypeSettings';
 import { useAuth } from '../context/AuthContext';
 
 const getCroppedImg = async (imageSrc, pixelCrop) => {
@@ -59,6 +60,7 @@ IconInput.propTypes = {
 
 const TABS = [
     { id: 'store',   label: 'Store',   icon: Building },
+    { id: 'shoptype', label: 'Shop type', icon: Store },
     { id: 'gst',     label: 'GST',     icon: FileText },
     { id: 'receipt', label: 'Receipt', icon: Receipt  },
     { id: 'printing', label: 'Printing', icon: Printer },
@@ -225,6 +227,9 @@ const Settings = ({ initialTab = 'store' }) => {
                         </div>
                     </div>
                 )}
+
+                {/* Shop type tab */}
+                {activeTab === 'shoptype' && <ShopTypeSettings formData={formData} setField={setField} />}
 
                 {/* GST tab */}
                 {activeTab === 'gst' && (

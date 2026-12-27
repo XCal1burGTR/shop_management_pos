@@ -2,6 +2,8 @@ import React, { createContext, useContext, useState, useEffect, useMemo } from '
 import PropTypes from 'prop-types';
 import { hasIpc, invoke as ipcInvoke, send as ipcSend } from '../lib/ipc';
 import { BRAND } from '../brand';
+import { getFeatures } from '../lib/profiles';
+import { addBatch, allocateFefo, restockBatches } from '../lib/stock';
 import { computeInvoice, stateCodeFromGstin, GST_SCHEME } from '../lib/gst';
 
 const ShopContext = createContext();
@@ -31,6 +33,19 @@ const calculateNewAvgCost = (oldQty, oldCost, addQty, addCost) => {
     return ((oldQty * oldCost) + (addQty * addCost)) / (oldQty + addQty);
 };
 
+/** Which batches to put `qty` units back into, newest allocation last. */
+const allocateBack = (allocations, qty) => {
+    let left = qty;
+    const out = [];
+    for (const a of [...allocations].reverse()) {
+        if (left <= 0) break;
+        const take = Math.min(a.quantity, left);
+        out.push({ ...a, quantity: take });
+        left -= take;
+    }
+    return out;
+};
+
 export const ShopProvider = ({ children }) => {
     const [inventory, setInventory] = useState([]);
     const [stockLogs, setStockLogs] = useState([]); // Master Log of Purchases
@@ -38,6 +53,9 @@ export const ShopProvider = ({ children }) => {
     const [cart, setCart] = useState([]);
     const [credits, setCredits] = useState([]);
     const [invoiceCounter, setInvoiceCounter] = useState(0);
+    const [purchases, setPurchases] = useState([]);
+    const [customers, setCustomers] = useState([]);
+    const [needsSetup, setNeedsSetup] = useState(false);
     const [settings, setSettings] = useState({
         storeName: '',
         address: '',
@@ -80,14 +98,20 @@ export const ShopProvider = ({ children }) => {
             };
 
             try {
-                const [inv, set, stkl, ord, cred, cnt] = await Promise.all([
+                const [inv, set, stkl, ord, cred, cnt, pur, cust] = await Promise.all([
                     fetchSafe('inventory', []),
                     fetchSafe('settings', null),
                     fetchSafe('stockLogs', []),
                     fetchSafe('orders', []),
                     fetchSafe('credits', []),
-                    fetchSafe('invoiceCounter', 0)
+                    fetchSafe('invoiceCounter', 0),
+                    fetchSafe('purchases', []),
+                    fetchSafe('customers', []),
                 ]);
+                if (Array.isArray(pur)) setPurchases(pur);
+                if (Array.isArray(cust)) setCustomers(cust);
+                // Brand-new install: no settings and no data yet -> show the welcome wizard.
+                setNeedsSetup(!set && (!Array.isArray(inv) || inv.length === 0) && (!Array.isArray(ord) || ord.length === 0));
 
                 if (Array.isArray(inv)) setInventory(inv);
                 if (set) setSettings(prev => ({ ...prev, ...set }));
@@ -117,6 +141,9 @@ export const ShopProvider = ({ children }) => {
         setCredits(newCredits);
         if (ipcRenderer) ipcRenderer.send('save-data', 'credits', newCredits);
     };
+
+    const savePurchases = (list) => { setPurchases(list); if (ipcRenderer) ipcRenderer.send('save-data', 'purchases', list); };
+    const saveCustomers = (list) => { setCustomers(list); if (ipcRenderer) ipcRenderer.send('save-data', 'customers', list); };
 
     // Helper to save inventory
     const saveInventory = (newInventory) => {
@@ -390,7 +417,7 @@ export const ShopProvider = ({ children }) => {
     };
 
     // SAVE PRODUCT WITH MULTIPLE VARIANTS — atomic batch create/update
-    const saveProductWithVariants = ({ name, hsnCode = '', description = '', isVariablePrice = false, minStockAlert = 5, variantRows = [] }) => {
+    const saveProductWithVariants = ({ name, hsnCode = '', description = '', isVariablePrice = false, minStockAlert = 5, variantRows = [], productExtra = {} }) => {
         const date = new Date().toISOString();
         let currentInventory = [...inventory];
         const existingIndex = currentInventory.findIndex(p => p.name.toLowerCase() === name.toLowerCase());
@@ -402,7 +429,7 @@ export const ShopProvider = ({ children }) => {
 
             variantRows.forEach(row => {
                 const vKey = row.name.trim() || 'Default';
-                const qty = Number.parseInt(row.quantity) || 0;
+                const qty = Number.parseFloat(row.quantity) || 0;
                 const cost = Number.parseFloat(row.unitCost) || 0;
                 const sp = Number.parseFloat(row.sellingPrice) || 0;
                 const gr = Number.parseFloat(row.gstRate) || 0;
@@ -418,6 +445,7 @@ export const ShopProvider = ({ children }) => {
                 const newAvgCost = calculateNewAvgCost(old.quantity || 0, old.avgCost || 0, qty, cost);
 
                 updatedVariants[vKey] = { ...old, ...(row.extra || {}), quantity: (old.quantity || 0) + qty, avgCost: newAvgCost, price: sp, gstRate: gr, code: vCode, barcode: (row.barcode ?? old.barcode ?? '').trim(), color: vColor, description: vDesc, minStockAlert: vMinStock };
+                if (row.batchNo && qty > 0) updatedVariants[vKey].batches = addBatch(old.batches, { batchNo: row.batchNo.trim(), expiry: row.expiry || '', quantity: qty, cost });
 
                 if (qty > 0) {
                     newLogs.push({ id: Date.now() + Math.random(), productName: name, note: row.name.trim(), quantity: qty, unitCost: cost, totalCost: qty * cost, date });
@@ -434,7 +462,7 @@ export const ShopProvider = ({ children }) => {
             const masterPrice = (typeof firstV === 'object' ? firstV.price : null) ?? item.price ?? 0;
 
             currentInventory[existingIndex] = {
-                ...item, hsnCode, description,
+                ...item, ...productExtra, hsnCode, description,
                 variants: updatedVariants,
                 stock: totalStockQty,
                 avgCostPrice: totalStockQty > 0 ? totalStockVal / totalStockQty : 0,
@@ -446,11 +474,12 @@ export const ShopProvider = ({ children }) => {
 
             variantRows.forEach((row, i) => {
                 const vKey = row.name.trim() || 'Default';
-                const qty = Number.parseInt(row.quantity) || 0;
+                const qty = Number.parseFloat(row.quantity) || 0;
                 const cost = Number.parseFloat(row.unitCost) || 0;
                 const sp = Number.parseFloat(row.sellingPrice) || 0;
                 const gr = Number.parseFloat(row.gstRate) || 0;
                 productVariants[vKey] = { ...(row.extra || {}), quantity: qty, avgCost: cost, price: sp, gstRate: gr, code: row.variantCode || '', barcode: (row.barcode || '').trim(), color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
+                if (row.batchNo && qty > 0) productVariants[vKey].batches = addBatch([], { batchNo: row.batchNo.trim(), expiry: row.expiry || '', quantity: qty, cost });
                 totalQty += qty; totalVal += qty * cost;
                 if (i === 0) { firstPrice = sp; firstGst = gr; }
                 if (qty > 0) {
@@ -459,6 +488,7 @@ export const ShopProvider = ({ children }) => {
             });
 
             currentInventory.push({
+                ...productExtra,
                 id: Date.now(), name, hsnCode, description, isVariablePrice,
                 minStockAlert: isVariablePrice ? 0 : (Number.parseInt(minStockAlert) || 5),
                 stock: totalQty,
@@ -475,7 +505,7 @@ export const ShopProvider = ({ children }) => {
     };
 
     // EDIT PRODUCT FULL — update metadata + all variants (replaces variants, adds stock)
-    const editProductFull = ({ id, name, hsnCode = '', description = '', isVariablePrice = false, minStockAlert = 5, variantRows = [] }) => {
+    const editProductFull = ({ id, name, hsnCode = '', description = '', isVariablePrice = false, minStockAlert = 5, variantRows = [], productExtra = {} }) => {
         // variantRows: [{ name, isNew, currentStock, avgCost, addQty, unitCost, sellingPrice, gstRate }]
         const date = new Date().toISOString();
         let currentInventory = [...inventory];
@@ -488,7 +518,7 @@ export const ShopProvider = ({ children }) => {
 
         variantRows.forEach(row => {
             const vKey = row.name.trim() || 'Default';
-            const qty = Number.parseInt(row.addQty) || 0;
+            const qty = Number.parseFloat(row.addQty) || 0;
             const cost = Number.parseFloat(row.unitCost) || 0;
             const sp = Number.parseFloat(row.sellingPrice) || 0;
             const gr = Number.parseFloat(row.gstRate) || 0;
@@ -509,6 +539,7 @@ export const ShopProvider = ({ children }) => {
             const newAvgCost = calculateNewAvgCost(oldQty, oldAvgCost, qty, cost);
 
             newVariants[vKey] = { ...(typeof existingVariant === 'object' ? existingVariant : {}), ...(row.extra || {}), quantity: oldQty + qty, avgCost: newAvgCost, price: sp, gstRate: gr, code: row.variantCode || '', barcode: (row.barcode || '').trim(), color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
+            if (row.batchNo && qty > 0) newVariants[vKey].batches = addBatch(existingVariant?.batches, { batchNo: row.batchNo.trim(), expiry: row.expiry || '', quantity: qty, cost });
 
             if (qty > 0) {
                 newLogs.push({ id: Date.now() + Math.random(), productName: name, note: vKey === 'Default' ? '' : vKey, quantity: qty, unitCost: cost, totalCost: qty * cost, date });
@@ -521,6 +552,7 @@ export const ShopProvider = ({ children }) => {
 
         currentInventory[existingIndex] = {
             ...item,
+            ...productExtra,
             name, hsnCode, description, isVariablePrice,
             minStockAlert: isVariablePrice ? 0 : (Number.parseInt(minStockAlert) || 5),
             variants: newVariants,
@@ -576,7 +608,10 @@ export const ShopProvider = ({ children }) => {
 
                 const updatedVariants = {
                     ...product.variants,
-                    [item.variantName]: { ...extraProps, quantity: oldQty + item.quantity, avgCost: oldCost }
+                    [item.variantName]: {
+                        ...extraProps, quantity: oldQty + item.quantity, avgCost: oldCost,
+                        ...(item.batchAllocations?.length ? { batches: restockBatches(extraProps.batches, item.batchAllocations) } : {}),
+                    }
                 };
                 let totalStock = 0;
                 Object.values(updatedVariants).forEach(v => {
@@ -626,7 +661,8 @@ export const ShopProvider = ({ children }) => {
         const invoice = buildInvoice(cartItems, discountDetails, extra.placeOfSupply || '');
 
         // 1. Deduct stock and capture cost at sale for each line
-        const orderItems = invoice.lines.map(line => {
+        const orderItems = invoice.lines.map(lineIn => {
+            let line = lineIn;
             const productIndex = currentInventory.findIndex(p => p.id === (line.originalId || line.id));
             if (productIndex === -1) return { ...line, itemTotal: line.taxableValue, itemGst: line.totalTax, costAtSale: 0 };
 
@@ -640,10 +676,16 @@ export const ShopProvider = ({ children }) => {
                 const extraProps = typeof variant === 'object' ? variant : {};
                 const newQty = Math.max(0, oldQty - line.quantity);
                 costAtSale = oldCost || 0;
+                let batchFields = {};
+                if (features.batchExpiry && extraProps.batches?.length) {
+                    const res = allocateFefo(extraProps.batches, line.quantity);
+                    batchFields = { batches: res.batches };
+                    line = { ...line, batchAllocations: res.allocations, batchNo: res.allocations[0]?.batchNo || '', expiryDate: res.allocations[0]?.expiry || '' };
+                }
 
                 const updatedVariants = {
                     ...product.variants,
-                    [line.variantName]: { ...extraProps, quantity: newQty, avgCost: oldCost }
+                    [line.variantName]: { ...extraProps, ...batchFields, quantity: newQty, avgCost: oldCost }
                 };
                 let totalStock = 0;
                 Object.values(updatedVariants).forEach(v => { totalStock += (typeof v === 'number' ? v : v.quantity); });
@@ -692,8 +734,157 @@ export const ShopProvider = ({ children }) => {
         // 3. Save everything
         saveInventory(currentInventory);
         saveOrders([newOrder, ...orders]);
+        if (features.customers && buyer && (buyer.phone || buyer.gstin)) upsertCustomer({ ...buyer, lastBillAt: date, addSpend: newOrder.finalTotal });
         setCart([]);
         return newOrder;
+    };
+
+    const features = useMemo(() => getFeatures(settings), [settings]);
+
+    /** Finish the welcome wizard. */
+    const completeSetup = (values) => {
+        saveSettings({ ...settings, ...values, setupComplete: true });
+    };
+    /** Leave the wizard's "you're ready" screen. */
+    const dismissSetup = () => setNeedsSetup(false);
+
+    // ── Customers ───────────────────────────────────────────────────────────
+    /** Add or update a customer, matched by phone (or GSTIN). */
+    const upsertCustomer = ({ id, name = '', phone = '', gstin = '', address = '', lastBillAt, addSpend = 0 }) => {
+        const p = String(phone).trim();
+        const g = String(gstin).trim().toUpperCase();
+        setCustomers(prev => {
+            const idx = prev.findIndex(c => (id && c.id === id) || (p && c.phone === p) || (g && c.gstin === g));
+            let list;
+            if (idx >= 0) {
+                const c = prev[idx];
+                const updated = {
+                    ...c,
+                    name: name || c.name, phone: p || c.phone, gstin: g || c.gstin, address: address || c.address,
+                    lastBillAt: lastBillAt || c.lastBillAt,
+                    bills: (c.bills || 0) + (lastBillAt ? 1 : 0),
+                    totalSpent: Math.round(((c.totalSpent || 0) + addSpend) * 100) / 100,
+                };
+                list = prev.map((x, i) => (i === idx ? updated : x));
+            } else {
+                list = [...prev, { id: `C${Date.now()}`, name, phone: p, gstin: g, address, createdAt: new Date().toISOString(), lastBillAt: lastBillAt || null, bills: lastBillAt ? 1 : 0, totalSpent: addSpend }];
+            }
+            if (ipcRenderer) ipcRenderer.send('save-data', 'customers', list);
+            return list;
+        });
+    };
+
+    const deleteCustomer = (id) => saveCustomers(customers.filter(c => c.id !== id));
+
+    // ── Purchases (supplier bills) ──────────────────────────────────────────
+    /**
+     * Record a supplier bill and add its items to stock.
+     * items: [{ productId, variantName, quantity, unitCost, batchNo?, expiry? }]
+     */
+    const recordPurchase = ({ supplier, billNo, billDate, items }) => {
+        const date = new Date().toISOString();
+        const inv = [...inventory];
+        const logs = [];
+        let total = 0;
+        for (const it of items) {
+            const idx = inv.findIndex(p => p.id === it.productId);
+            if (idx === -1) continue;
+            const product = inv[idx];
+            const vName = it.variantName || 'Default';
+            const qty = Number(it.quantity) || 0;
+            const cost = Number(it.unitCost) || 0;
+            if (qty <= 0) continue;
+            const old = typeof product.variants?.[vName] === 'object' ? product.variants[vName] : { quantity: 0, avgCost: 0, price: product.price || 0, gstRate: product.gstRate || 0 };
+            const variant = {
+                ...old,
+                quantity: (old.quantity || 0) + qty,
+                avgCost: calculateNewAvgCost(old.quantity || 0, old.avgCost || 0, qty, cost),
+                ...(it.batchNo ? { batches: addBatch(old.batches, { batchNo: it.batchNo.trim(), expiry: it.expiry || '', quantity: qty, cost }) } : {}),
+            };
+            const variants = { ...product.variants, [vName]: variant };
+            const { totalQty, avgCost } = calculateVariantTotals(variants, product.avgCostPrice);
+            inv[idx] = { ...product, variants, stock: totalQty, avgCostPrice: avgCost };
+            total += qty * cost;
+            logs.push({ id: Date.now() + Math.random(), productName: product.name, note: [vName === 'Default' ? '' : vName, supplier && `from ${supplier}`, billNo && `bill ${billNo}`, it.batchNo && `batch ${it.batchNo}`].filter(Boolean).join(' · '), quantity: qty, unitCost: cost, totalCost: qty * cost, date });
+        }
+        if (!logs.length) return null;
+        const purchase = { id: `P${Date.now()}`, date, supplier: supplier || '', billNo: billNo || '', billDate: billDate || date.slice(0, 10), items, total: Math.round(total * 100) / 100 };
+        saveInventory(inv);
+        saveStockLogs([...logs, ...stockLogs]);
+        savePurchases([purchase, ...purchases]);
+        return purchase;
+    };
+
+    // ── Returns / credit notes ──────────────────────────────────────────────
+    /** Quantity of each line of an order already returned. */
+    const returnedQuantities = (orderId) => {
+        const map = {};
+        for (const o of orders) {
+            if (o.type !== 'return' || o.refOrderId !== orderId) continue;
+            for (const l of o.items || []) map[l.refLineIndex] = (map[l.refLineIndex] || 0) + Math.abs(l.quantity);
+        }
+        return map;
+    };
+
+    /**
+     * Take items back against a bill: restock them and save a credit note (negative bill).
+     * lines: [{ index, quantity }] where index is the line's position on the original bill.
+     */
+    const processReturn = (orderId, lines, refundMethod = 'cash', reason = '') => {
+        const original = orders.find(o => o.id === orderId);
+        if (!original || original.status === 'cancelled' || original.type === 'return') return null;
+        const already = returnedQuantities(orderId);
+        const inv = [...inventory];
+        const r2 = (n) => Math.round(n * 100) / 100;
+        const items = [];
+        for (const { index, quantity } of lines) {
+            const line = original.items?.[index];
+            const qty = Math.min(Number(quantity) || 0, (line?.quantity || 0) - (already[index] || 0));
+            if (!line || qty <= 0) continue;
+            const share = qty / line.quantity;
+            const neg = (n) => -r2((Number(n) || 0) * share);
+            items.push({
+                ...line, refLineIndex: index, quantity: -qty,
+                taxableValue: neg(line.taxableValue ?? line.itemTotal), cgst: neg(line.cgst), sgst: neg(line.sgst), igst: neg(line.igst),
+                totalTax: neg(line.totalTax ?? line.itemGst), lineTotal: neg(line.lineTotal ?? ((line.itemTotal || 0) + (line.itemGst || 0))),
+                itemTotal: neg(line.taxableValue ?? line.itemTotal), itemGst: neg(line.totalTax ?? line.itemGst),
+            });
+            // restock (services aren't stocked)
+            if (line.isVariablePrice) continue;
+            const pIdx = inv.findIndex(p => p.id === (line.originalId || line.id));
+            if (pIdx === -1) continue;
+            const product = inv[pIdx];
+            const vName = line.variantName && product.variants?.[line.variantName] ? line.variantName : null;
+            if (vName) {
+                const v = product.variants[vName];
+                const back = line.batchAllocations?.length ? allocateBack(line.batchAllocations, qty) : [];
+                const variants = { ...product.variants, [vName]: { ...v, quantity: (v.quantity || 0) + qty, ...(back.length ? { batches: restockBatches(v.batches, back) } : {}) } };
+                inv[pIdx] = { ...product, variants, stock: calculateVariantTotals(variants).totalQty };
+            } else {
+                inv[pIdx] = { ...product, stock: (product.stock || 0) + qty };
+            }
+        }
+        if (!items.length) return null;
+        const sum = (k) => r2(items.reduce((t, l) => t + (l[k] || 0), 0));
+        const taxable = sum('taxableValue');
+        const tax = sum('totalTax');
+        const total = r2(taxable + tax);
+        const grand = settings.roundOff !== false ? -Math.round(-total) : total;
+        const nextNo = (orders.filter(o => o.type === 'return').length + 1).toString().padStart(5, '0');
+        const note = {
+            id: `CN-${nextNo}`, type: 'return', refOrderId: orderId, date: new Date().toISOString(), reason,
+            items, subtotal: taxable, totalGst: tax, discount: { type: 'amount', value: 0, amount: 0 }, finalTotal: grand,
+            gst: {
+                ...(original.gst || { scheme: 'regular', interState: false, placeOfSupply: '' }),
+                documentTitle: 'CREDIT NOTE',
+                hsnSummary: [],
+                totals: { taxableValue: taxable, cgst: sum('cgst'), sgst: sum('sgst'), igst: sum('igst'), totalTax: tax, total, discountAmount: 0, roundOff: r2(grand - total), grandTotal: grand },
+            },
+            buyer: original.buyer || null, status: 'completed', paymentMethod: refundMethod, tenderedAmount: null, changeGiven: null,
+        };
+        saveInventory(inv);
+        saveOrders([note, ...orders]);
+        return note;
     };
 
     const addCredit = (creditData) => {
@@ -747,6 +938,17 @@ export const ShopProvider = ({ children }) => {
         clearCart,
         processSale,
         buildInvoice,
+        features,
+        needsSetup,
+        completeSetup,
+        dismissSetup,
+        customers,
+        upsertCustomer,
+        deleteCustomer,
+        purchases,
+        recordPurchase,
+        processReturn,
+        returnedQuantities,
         getSellerStateCode,
         cancelOrder,
         resetAllData,
@@ -756,7 +958,7 @@ export const ShopProvider = ({ children }) => {
         addCredit,
         recordCreditPayment
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }), [inventory, orders, cart, settings, stockLogs, isLoading, credits]);
+    }), [inventory, orders, cart, settings, stockLogs, isLoading, credits, purchases, customers, needsSetup, features]);
 
     return (
         <ShopContext.Provider value={contextValue}>

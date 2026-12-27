@@ -22,6 +22,7 @@ import { cn } from './utils/cn';
 import { LicenceProvider } from './context/LicenceContext';
 import { LicenceBanner } from './components/licence/LicencePanel';
 import { ForcePasswordChange } from './components/auth/ForcePasswordChange';
+import SetupWizard from './pages/SetupWizard';
 import { on, send, invoke } from './lib/ipc';
 import PropTypes from 'prop-types';
 
@@ -661,6 +662,18 @@ function AppContent() {
 
 function AppRoot() {
     const { currentUser } = useAuth();
+    const { isLoading, needsSetup } = useShop();
+    if (isLoading) {
+        return (
+            <div className="min-h-screen flex items-center justify-center bg-slate-50" aria-busy="true">
+                <div className="flex flex-col items-center gap-3 text-slate-500">
+                    <div className="h-8 w-8 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+                    <p className="text-sm">Opening your shop…</p>
+                </div>
+            </div>
+        );
+    }
+    if (needsSetup) return <SetupWizard />;
     if (!currentUser) return <Login />;
     if (currentUser.mustChangePassword) return <ForcePasswordChange />;
     return <AppContent />;
