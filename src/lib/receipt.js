@@ -28,8 +28,21 @@ export const toReceiptModel = (order) => {
         status: order.status || 'completed',
     };
 
+    const addMonths = (iso, m) => { const d = new Date(iso); d.setMonth(d.getMonth() + Number(m)); return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); };
+    const decorate = (l) => ({
+        ...l, ...splitName(l.name),
+        warrantyUntil: Number(l.warrantyMonths) > 0 && valid ? addMonths(order.date, l.warrantyMonths) : null,
+    });
+
     if (order.gst) {
         const t = order.gst.totals;
+        const incl = Boolean(order.gst.pricesIncludeGst);
+        const savings = money((order.items || []).reduce((sum, l) => {
+            const mrp = Number(l.mrp);
+            if (!mrp) return sum;
+            const unit = incl ? Number(l.price) : Number(l.price) * (1 + (Number(l.gstRate) || 0) / 100);
+            return sum + Math.max(0, (mrp - unit) * Math.abs(l.quantity));
+        }, 0));
         return {
             ...base,
             legacy: false,
@@ -38,7 +51,10 @@ export const toReceiptModel = (order) => {
             interState: Boolean(order.gst.interState),
             placeOfSupply: order.gst.placeOfSupply || '',
             pricesIncludeGst: Boolean(order.gst.pricesIncludeGst),
-            lines: (order.items || []).map((l) => ({ ...l, ...splitName(l.name) })),
+            lines: (order.items || []).map(decorate),
+            savings: order.type === 'return' ? 0 : savings,
+            isReturn: order.type === 'return',
+            refOrderId: order.refOrderId || null,
             hsnSummary: order.gst.hsnSummary || [],
             totals: {
                 taxableValue: money(t.taxableValue),

@@ -23,6 +23,9 @@ import { LicenceProvider } from './context/LicenceContext';
 import { LicenceBanner } from './components/licence/LicencePanel';
 import { ForcePasswordChange } from './components/auth/ForcePasswordChange';
 import SetupWizard from './pages/SetupWizard';
+import Customers from './pages/Customers';
+import Purchases from './pages/Purchases';
+import Pharmacy, { expiryRows } from './pages/Pharmacy';
 import { on, send, invoke } from './lib/ipc';
 import PropTypes from 'prop-types';
 
@@ -193,7 +196,9 @@ function getAdminProfitSub(hasCost, margin) {
 
 // ── Dashboard ────────────────────────────────────────────────────────────────
 function Dashboard({ onNavigate }) {
-    const { inventory, orders, credits } = useShop();
+    const { inventory, orders, credits, features } = useShop();
+    const expiring = useMemo(() => (features.batchExpiry ? expiryRows(inventory, 3) : []), [inventory, features.batchExpiry]);
+    const expiredCount = expiring.filter(r => r.expired).length;
     const [period, setPeriod] = useState('today');
 
     const stats = useMemo(() => calcStats(orders, period), [orders, period]);
@@ -213,6 +218,14 @@ function Dashboard({ onNavigate }) {
 
     return (
         <div className="space-y-5">
+            {expiring.length > 0 && (
+                <button type="button" onClick={() => onNavigate('pharmacy')}
+                    className={cn('w-full text-left flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl border text-sm',
+                        expiredCount ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-800')}>
+                    <span>{expiredCount ? `${expiredCount} batch${expiredCount > 1 ? 'es have' : ' has'} expired and can’t be sold.` : ''} {expiring.length - expiredCount > 0 ? `${expiring.length - expiredCount} batch${expiring.length - expiredCount > 1 ? 'es expire' : ' expires'} within 3 months.` : ''}</span>
+                    <span className="font-semibold underline underline-offset-2">See expiry list</span>
+                </button>
+            )}
 
             {/* Quick Actions row + Period selector */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-3">
@@ -625,6 +638,7 @@ function AppContent() {
     const [activePage, setActivePageRaw] = useState('dashboard');
     const [settingsTab, setSettingsTab] = useState(null);
     const { isAdmin } = useAuth();
+    const { features } = useShop();
     // 'settings:licence' opens Settings on a given tab.
     const setActivePage = (page) => {
         const [p, tab] = String(page).split(':');
@@ -648,6 +662,9 @@ function AppContent() {
             case 'orders':    return <Orders />;
             case 'products':  return <Products />;
             case 'credit':    return <Credit />;
+            case 'customers': return features.customers ? <Customers /> : <Dashboard onNavigate={setActivePage} />;
+            case 'purchases': return features.purchases ? <Purchases /> : <Dashboard onNavigate={setActivePage} />;
+            case 'pharmacy':  return (features.batchExpiry || features.scheduleH) ? <Pharmacy /> : <Dashboard onNavigate={setActivePage} />;
             case 'settings':  return <Settings key={settingsTab || 'store'} initialTab={settingsTab || undefined} />;
             default:          return <Dashboard onNavigate={setActivePage} />;
         }

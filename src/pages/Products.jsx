@@ -11,6 +11,7 @@ import { Plus, Trash2, Edit, X, Package, CheckCircle2, Sparkles, Save, History, 
 import PropTypes from 'prop-types';
 import { hsnError } from '../lib/gst';
 import { cn } from '../utils/cn';
+import { ProductExtraFields, SizeColourGenerator } from '../components/products/ProductExtraFields';
 import { useToast } from '../context/ToastContext';
 
 // ── SKU auto-generation helpers ───────────────────────────────────────────────
@@ -19,6 +20,22 @@ const generateBaseCode = (name) => {
     if (words.length === 0) return '';
     if (words.length === 1) return words[0].toUpperCase();
     return words.map(w => w[0].toUpperCase()).join('');
+};
+
+const EXTRA_KEYS = ['unit', 'schedule', 'isbn', 'author', 'publisher', 'warrantyMonths', 'trackSerial'];
+const pickExtra = (obj = {}) => Object.fromEntries(EXTRA_KEYS.filter((k) => obj[k] !== undefined && obj[k] !== '').map((k) => [k, obj[k]]));
+
+/** Customer price must not exceed MRP (Legal Metrology). Returns a message or ''. */
+const findMrpProblem = (rows, settings, features) => {
+    if (!features.mrp) return '';
+    for (const r of rows) {
+        const mrp = Number.parseFloat(r.mrp);
+        const sp = Number.parseFloat(r.sellingPrice);
+        if (!mrp || !sp) continue;
+        const customerPrice = settings.pricesIncludeGst ? sp : sp * (1 + (Number.parseFloat(r.gstRate) || 0) / 100);
+        if (customerPrice > mrp + 0.005) return `${r.name || 'This item'} would sell at ₹${customerPrice.toFixed(2)}, above its MRP of ₹${mrp.toFixed(2)}. Lower the price.`;
+    }
+    return '';
 };
 
 /** Name of the product/variant that already uses this barcode, or '' if it's free. */
@@ -446,7 +463,7 @@ const VariantAccordionRow = ({
     isEditMode = false,
     productId = null,
 }) => {
-    const { inventory: allProducts } = useShop();
+    const { inventory: allProducts, features } = useShop();
     const barcodeTaken = findBarcodeOwner(allProducts, row.barcode, productId, row.name.trim() || 'Default');
     const margin = !isVariablePrice && row.sellingPrice ? (Number.parseFloat(row.sellingPrice) || 0) - (row.avgCost || 0) : null;
     const rowId = row.id;
@@ -575,6 +592,30 @@ const VariantAccordionRow = ({
                 </div>
             </div>
 
+            {features.batchExpiry && Number.parseFloat(qtyVal) > 0 && (
+                <div className="grid grid-cols-2 gap-1.5">
+                    <div className="space-y-1">
+                        <label htmlFor={`vbatch-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Batch no.</label>
+                        <Input id={`vbatch-${rowId}`} placeholder="e.g. AB1234" value={row.batchNo || ''}
+                            onChange={e => updateRow(rowId, 'batchNo', e.target.value.toUpperCase())} className={cn('h-8 text-xs', !row.batchNo && 'border-amber-300')} />
+                    </div>
+                    <div className="space-y-1">
+                        <label htmlFor={`vexp-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Expiry</label>
+                        <Input id={`vexp-${rowId}`} type="month" value={row.expiry || ''}
+                            onChange={e => updateRow(rowId, 'expiry', e.target.value)} className={cn('h-8 text-xs', !row.expiry && 'border-amber-300')} />
+                    </div>
+                    {(!row.batchNo || !row.expiry) && <p className="col-span-2 text-[10px] text-amber-700">Add batch and expiry so the app can sell the earliest expiry first and warn you before stock expires.</p>}
+                </div>
+            )}
+
+            {features.mrp && !isVariablePrice && (
+                <div className="space-y-1">
+                    <label htmlFor={`vmrp-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">MRP ₹ (printed on the pack)</label>
+                    <Input id={`vmrp-${rowId}`} type="number" min="0" placeholder="optional" value={row.mrp ?? ''}
+                        onChange={e => updateRow(rowId, 'mrp', e.target.value)} className="h-8 text-xs text-center" />
+                </div>
+            )}
+
             <div className="grid grid-cols-3 gap-1.5">
                 <div className="space-y-1">
                     <label htmlFor={`vprice-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Price ₹</label>
@@ -681,6 +722,8 @@ const EditProductModal = ({
                     </div>
                 </div>
 
+                <ProductExtraFields value={editingProduct} onChange={setEditingProduct} idPrefix="edit" />
+
                 <div className="space-y-3">
                     <span className="block text-xs font-semibold text-slate-500 uppercase tracking-wide">Variants & Inventory</span>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -745,7 +788,10 @@ const AddProductForm = ({
     addVariantRow,
     handleSave,
     resetForm,
-    saveButtonLabel
+    saveButtonLabel,
+    productExtra,
+    setProductExtra,
+    generateVariants,
 }) => (
     <Card className="h-fit">
         <CardHeader className="border-b border-slate-100">
@@ -827,6 +873,10 @@ const AddProductForm = ({
                     />
                 </div>
 
+                <ProductExtraFields value={productExtra} onChange={setProductExtra} idPrefix="new" />
+
+                <SizeColourGenerator onGenerate={generateVariants} />
+
                 <div className="space-y-2">
                     <span className="block text-xs font-semibold text-slate-500 uppercase tracking-wide">Variants & Stock</span>
                     <div className="space-y-2 max-h-[400px] overflow-y-auto custom-scrollbar pr-0.5">
@@ -870,6 +920,9 @@ const AddProductForm = ({
 );
 
 AddProductForm.propTypes = {
+    productExtra: PropTypes.object.isRequired,
+    setProductExtra: PropTypes.func.isRequired,
+    generateVariants: PropTypes.func.isRequired,
     isExisting: PropTypes.bool.isRequired,
     productName: PropTypes.string.isRequired,
     setProductName: PropTypes.func.isRequired,
@@ -917,7 +970,7 @@ DeleteProductModal.propTypes = {
 };
 
 const Products = () => {
-    const { inventory, stockLogs, saveProductWithVariants, editProductFull, deleteProduct } = useShop();
+    const { inventory, stockLogs, saveProductWithVariants, editProductFull, deleteProduct, settings, features } = useShop();
     const { toast } = useToast();
 
     // ── Form state ─────────────────────────────────────────────────────────────
@@ -926,6 +979,7 @@ const Products = () => {
     const [hsnIsAuto, setHsnIsAuto] = useState(true);
     const [description, setDescription] = useState('');
     const [isVariablePrice, setIsVariablePrice] = useState(false);
+    const [productExtra, setProductExtra] = useState({});
     const [variantRows, setVariantRows] = useState([
         { id: 1, name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '0', minStockAlert: '5' }
     ]);
@@ -961,6 +1015,16 @@ const Products = () => {
         ]);
     };
 
+    /** Clothing helper: one empty row per size/colour name, keeping prices typed in the first row. */
+    const generateVariants = (names) => {
+        const first = variantRows[0] || {};
+        setVariantRows(names.map((name, i) => ({
+            id: Date.now() + i, name, variantCode: '', _codeIsAuto: true, _collapsed: false, variantColor: '', variantDescription: '',
+            quantity: '', totalCost: '', sellingPrice: first.sellingPrice || '', gstRate: first.gstRate || '0', mrp: first.mrp || '', minStockAlert: first.minStockAlert || '5',
+        })));
+        toast({ title: `${names.length} variants ready`, description: 'Add quantity and cost to each, then save.', type: 'success' });
+    };
+
     const removeVariantRow = (id) => {
         if (variantRows.length > 1) setVariantRows(prev => prev.filter(r => r.id !== id));
     };
@@ -994,6 +1058,7 @@ const Products = () => {
             setHsnIsAuto(false);
             setDescription(matchedProduct.description || '');
             setIsVariablePrice(matchedProduct.isVariablePrice || false);
+            setProductExtra(pickExtra(matchedProduct));
             const varEntries = matchedProduct.variants ? Object.entries(matchedProduct.variants) : [];
             if (varEntries.length > 0) {
                 setVariantRows(varEntries.map(([vName, vData], i) => {
@@ -1003,6 +1068,7 @@ const Products = () => {
                         name: vName === 'Default' ? '' : vName,
                         variantCode: vObj.code || '',
                         barcode: vObj.barcode || '',
+                        mrp: vObj.mrp ?? '',
                         variantColor: vObj.color || '',
                         variantDescription: vObj.description || '',
                         quantity: '',
@@ -1016,13 +1082,13 @@ const Products = () => {
                 setVariantRows([{ id: 1, name: '', variantCode: '', variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: String(matchedProduct.price ?? ''), gstRate: String(matchedProduct.gstRate ?? '0'), minStockAlert: String(matchedProduct.minStockAlert ?? '5') }]);
             }
         } else {
-            setHsnCode(''); setHsnIsAuto(true); setDescription(''); setIsVariablePrice(false);
+            setHsnCode(''); setHsnIsAuto(true); setDescription(''); setIsVariablePrice(false); setProductExtra({});
             setVariantRows([{ id: Date.now(), name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '0', minStockAlert: '5' }]);
         }
     }, [matchedProduct?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const resetForm = () => {
-        setProductName(''); setHsnCode(''); setHsnIsAuto(true); setDescription(''); setIsVariablePrice(false);
+        setProductName(''); setHsnCode(''); setHsnIsAuto(true); setDescription(''); setIsVariablePrice(false); setProductExtra({});
         setVariantRows([{ id: Date.now(), name: '', variantCode: '', _codeIsAuto: true, variantColor: '', variantDescription: '', quantity: '', totalCost: '', sellingPrice: '', gstRate: '0', minStockAlert: '5' }]);
     };
 
@@ -1032,14 +1098,16 @@ const Products = () => {
         if (hsnError(hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(hsnCode), type: 'error' }); return; }
         const dupRow = variantRows.find(r => findBarcodeOwner(inventory, r.barcode, matchedProduct?.id ?? null, r.name.trim() || 'Default'));
         if (dupRow) { toast({ title: 'Barcode already in use', description: `Change the barcode for ${dupRow.name || 'this item'}.`, type: 'error' }); return; }
+        const mrpProblem = findMrpProblem(variantRows, settings, features);
+        if (mrpProblem) { toast({ title: 'Price is above MRP', description: mrpProblem, type: 'error' }); return; }
         const mappedRows = variantRows.map(r => {
-            const { _codeIsAuto, _collapsed, ...row } = r;
+            const { _codeIsAuto, _collapsed, mrp, ...row } = r;
             const qty = Number.parseFloat(row.quantity) || 0;
             const tc = Number.parseFloat(row.totalCost) || 0;
-            return { ...row, unitCost: qty > 0 ? tc / qty : 0 };
+            return { ...row, unitCost: qty > 0 ? tc / qty : 0, extra: features.mrp ? { mrp: mrp === '' || mrp == null ? null : Number(mrp) } : {} };
         });
         const productMinStock = Math.min(...mappedRows.map(r => Number.parseInt(r.minStockAlert) || 5));
-        saveProductWithVariants({ name, hsnCode: hsnCode.trim(), description: description.trim(), isVariablePrice, minStockAlert: productMinStock, variantRows: mappedRows });
+        saveProductWithVariants({ name, hsnCode: hsnCode.trim(), description: description.trim(), isVariablePrice, minStockAlert: productMinStock, variantRows: mappedRows, productExtra: pickExtra(productExtra) });
         let action = 'Product created';
         if (isExisting) {
             action = hasStock ? 'Stock added' : 'Product updated';
@@ -1071,6 +1139,7 @@ const Products = () => {
 
     const openEdit = (item) => {
         setEditingProduct({
+            ...pickExtra(item),
             id: item.id,
             name: item.name,
             hsnCode: item.hsnCode || '',
@@ -1088,6 +1157,7 @@ const Products = () => {
                 name: vName,
                 variantCode: vObj.code || '',
                 barcode: vObj.barcode || '',
+                mrp: vObj.mrp ?? '',
                 variantColor: vObj.color || '',
                 variantDescription: vObj.description || '',
                 currentStock: vObj.quantity || 0,
@@ -1125,6 +1195,8 @@ const Products = () => {
         if (hsnError(editingProduct.hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(editingProduct.hsnCode), type: 'error' }); return; }
         const dupEdit = editVariantRows.find(r => findBarcodeOwner(inventory, r.barcode, editingProduct.id, r.name.trim() || 'Default'));
         if (dupEdit) { toast({ title: 'Barcode already in use', description: `Change the barcode for ${dupEdit.name || 'this item'}.`, type: 'error' }); return; }
+        const mrpIssue = findMrpProblem(editVariantRows, settings, features);
+        if (mrpIssue) { toast({ title: 'Price is above MRP', description: mrpIssue, type: 'error' }); return; }
         const editMinStock = Math.min(...editVariantRows.map(r => Number.parseInt(r.minStockAlert) || 5));
         editProductFull({
             id: editingProduct.id,
@@ -1133,11 +1205,12 @@ const Products = () => {
             description: editingProduct.description || '',
             isVariablePrice: editingProduct.isVariablePrice,
             minStockAlert: editMinStock,
-            variantRows: editVariantRows.map(r => {
+            variantRows: editVariantRows.map(({ mrp, ...r }) => {
                 const qty = Number.parseFloat(r.addQty) || 0;
                 const tc = Number.parseFloat(r.totalCost) || 0;
-                return { ...r, unitCost: qty > 0 ? tc / qty : 0 };
+                return { ...r, unitCost: qty > 0 ? tc / qty : 0, extra: features.mrp ? { mrp: mrp === '' || mrp == null ? null : Number(mrp) } : {} };
             }),
+            productExtra: pickExtra(editingProduct),
         });
         setEditingProduct(null);
         toast({ title: 'Changes saved', type: 'success' });
@@ -1179,6 +1252,9 @@ const Products = () => {
                         handleSave={handleSave}
                         resetForm={resetForm}
                         saveButtonLabel={saveButtonLabel}
+                        productExtra={productExtra}
+                        setProductExtra={setProductExtra}
+                        generateVariants={generateVariants}
                     />
                 </div>
 

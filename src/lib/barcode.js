@@ -10,6 +10,10 @@ export const findByCode = (inventory, raw) => {
     const lower = code.toLowerCase();
     let skuMatch = null;
     for (const product of inventory) {
+        if (product.isbn && product.isbn === code.toUpperCase()) {
+            const [variantName, variant] = Object.entries(product.variants || {})[0] || [];
+            if (variant) return { product, variantName, variant };
+        }
         for (const [variantName, variant] of Object.entries(product.variants || {})) {
             if (typeof variant !== 'object') continue;
             if (variant.barcode && variant.barcode === code) return { product, variantName, variant };

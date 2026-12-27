@@ -21,6 +21,8 @@ import { useLicence } from '../context/LicenceContext';
 import { LicencePanel } from '../components/licence/LicencePanel';
 import { findByCode, useBarcodeScanner } from '../lib/barcode';
 import { printRenderedReceipt } from '../lib/print';
+import { sellableQuantity } from '../lib/stock';
+import { isDecimalUnit } from '../lib/profiles';
 import { gstinError, stateCodeFromGstin, INDIAN_STATES } from '../lib/gst';
 
 import ipcRenderer from '../lib/ipc';
@@ -33,9 +35,9 @@ const PAYMENT_METHODS = [
 ];
 
 // ── Checkout / Payment Modal ──────────────────────────────────────────────────
-const EMPTY_CUSTOMER = { name: '', phone: '', address: '', gstin: '', stateCode: '' };
+const EMPTY_CUSTOMER = { name: '', phone: '', address: '', gstin: '', stateCode: '', patientName: '', doctorName: '', doctorRegNo: '' };
 
-const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode, isComposition }) => {
+const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode, isComposition, features = {}, scheduledItems = [], customers = [] }) => {
     const [method, setMethod] = useState('cash');
     const [paid, setPaid] = useState('');
     const [customer, setCustomer] = useState(EMPTY_CUSTOMER);
@@ -56,8 +58,15 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode,
     const change = method === 'cash' ? Math.max(0, effectivePaid - finalTotal) : 0;
     const pendingAmount = paid !== '' && effectivePaid < finalTotal ? finalTotal - effectivePaid : 0;
     const isCreditSale = pendingAmount > 0;
+    const needsRx = features.scheduleH && scheduledItems.length > 0;
+    const rxMissing = needsRx && (!customer.patientName.trim() || !customer.doctorName.trim());
+    const phoneMatches = features.customers && customer.phone.trim().length >= 3
+        ? customers.filter(c => c.phone?.includes(customer.phone.trim()) && c.phone !== customer.phone.trim()).slice(0, 4)
+        : [];
+    const pickCustomer = (c) => setCustomer(p => ({ ...p, name: c.name || p.name, phone: c.phone || p.phone, gstin: c.gstin || p.gstin, address: c.address || p.address }));
+
     let isValid;
-    if (gstinMsg) {
+    if (gstinMsg || rxMissing) {
         isValid = false;
     } else if (isCreditSale) {
         isValid = customer.name.trim() !== '';
@@ -81,8 +90,12 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode,
             isCreditSale,
             creditCustomer: isCreditSale ? customer : null,
             pendingAmount: isCreditSale ? pendingAmount : 0,
-            buyer: (customer.name || customer.phone || customer.gstin)
-                ? { name: customer.name.trim(), phone: customer.phone.trim(), address: customer.address.trim(), gstin: customer.gstin.trim().toUpperCase() }
+            buyer: (customer.name || customer.phone || customer.gstin || customer.patientName)
+                ? {
+                    name: customer.name.trim(), phone: customer.phone.trim(), address: customer.address.trim(), gstin: customer.gstin.trim().toUpperCase(),
+                    ...(customer.patientName.trim() ? { patientName: customer.patientName.trim() } : {}),
+                    ...(customer.doctorName.trim() ? { doctorName: customer.doctorName.trim(), doctorRegNo: customer.doctorRegNo.trim() } : {}),
+                }
                 : null,
             placeOfSupply,
         });
@@ -196,6 +209,42 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode,
                         </div>
                     )}
 
+                    {/* Regular customer: find by phone */}
+                    {features.customers && !isCreditSale && (
+                        <div className="space-y-1.5">
+                            <label htmlFor="pay-phone" className="text-xs font-semibold text-slate-500 uppercase tracking-wide block">Customer phone (optional)</label>
+                            <Input id="pay-phone" type="tel" value={customer.phone} placeholder="Saves the customer for next time"
+                                onChange={e => setCustomer(p => ({ ...p, phone: e.target.value.replaceAll(/[^0-9+]/g, '') }))} className="h-9" />
+                            {phoneMatches.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                    {phoneMatches.map(c => (
+                                        <button key={c.id} type="button" onClick={() => pickCustomer(c)} className="text-xs px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700">
+                                            {c.name || 'Customer'} · {c.phone}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                            {customer.phone && !isCreditSale && (
+                                <Input placeholder="Customer name" value={customer.name} onChange={e => setCustomer(p => ({ ...p, name: e.target.value }))} className="h-9" />
+                            )}
+                        </div>
+                    )}
+
+                    {/* Prescription details (pharmacy) */}
+                    {(features.patientDoctor || needsRx) && (
+                        <div className={cn('space-y-2 p-3 rounded-xl border', needsRx ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200')}>
+                            <p className="text-xs font-semibold text-slate-600">
+                                {needsRx ? `Prescription needed for ${scheduledItems.join(', ')}` : 'Patient and doctor (optional)'}
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <Input placeholder={needsRx ? 'Patient name *' : 'Patient name'} value={customer.patientName} onChange={e => setCustomer(p => ({ ...p, patientName: e.target.value }))} className="h-9" aria-invalid={needsRx && !customer.patientName.trim()} />
+                                <Input placeholder={needsRx ? 'Doctor name *' : 'Doctor name'} value={customer.doctorName} onChange={e => setCustomer(p => ({ ...p, doctorName: e.target.value }))} className="h-9" aria-invalid={needsRx && !customer.doctorName.trim()} />
+                                {needsRx && <Input placeholder="Doctor’s registration no." value={customer.doctorRegNo} onChange={e => setCustomer(p => ({ ...p, doctorRegNo: e.target.value }))} className="h-9 sm:col-span-2" />}
+                            </div>
+                            {rxMissing && <p className="text-[11px] text-rose-600">Enter the patient and doctor names to bill Schedule H drugs. They go in the Schedule H register.</p>}
+                        </div>
+                    )}
+
                     {/* Business customer (B2B) — GSTIN and place of supply */}
                     {!isComposition && (
                         <div className="rounded-xl border border-slate-200">
@@ -249,12 +298,15 @@ PaymentModal.propTypes = {
     onConfirm: PropTypes.func.isRequired,
     sellerStateCode: PropTypes.string,
     isComposition: PropTypes.bool,
+    features: PropTypes.object,
+    scheduledItems: PropTypes.array,
+    customers: PropTypes.array,
 };
 
 // ── Main POS Component ────────────────────────────────────────────────────────
 const POS = () => {
     const {
-        inventory, cart, settings,
+        inventory, cart, settings, features, orders, customers,
         addToCart, removeFromCart, updateCartQuantity,
         updateCartPrice, clearCart, processSale, getNextInvoiceId, addCredit,
         buildInvoice, getSellerStateCode
@@ -272,6 +324,7 @@ const POS = () => {
     const [rechargeInputs, setRechargeInputs] = useState({ number: '', amount: '' });
     const [cartOpen, setCartOpen] = useState(false);
     const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+    const [serialPrompt, setSerialPrompt] = useState(null);
 
     // Print after React renders the receipt portal.
     useEffect(() => {
@@ -292,6 +345,7 @@ const POS = () => {
         if (!term) return true;
         if (p.name.toLowerCase().includes(term)) return true;
         if (p.hsnCode?.toLowerCase().includes(term)) return true;
+        if (features.bookFields && [p.isbn, p.author, p.publisher].some(x => x?.toLowerCase().includes(term))) return true;
         if (p.variants) {
             return Object.entries(p.variants).some(([vName, vData]) =>
                 vName.toLowerCase().includes(term) ||
@@ -322,17 +376,28 @@ const POS = () => {
     };
 
     /** Add one unit of a product variant to the cart, respecting stock. Returns true if added. */
-    const addVariantToCart = (product, variantName, variantData, { quiet = false } = {}) => {
-        const cartId = `${product.id}-${variantName}`;
-        const existing = cart.find(i => i.id === cartId);
-        const currentQty = existing ? existing.quantity : 0;
+    const addVariantToCart = (product, variantName, variantData, { quiet = false, serialNo = '' } = {}) => {
         const label = variantName === 'Default' ? product.name : `${product.name} (${variantName})`;
+        // Serial-tracked items (phones etc.): one cart line per unit, ask for the IMEI/serial first.
+        if (features.serials && product.trackSerial && !serialNo) {
+            setSerialPrompt({ product, variantName, variantData, value: '', error: '' });
+            return false;
+        }
+        const cartId = serialNo ? `${product.id}-${variantName}-${serialNo}` : `${product.id}-${variantName}`;
+        const sameVariantQty = cart.filter(i => i.originalId === product.id && i.variantName === variantName).reduce((t, i) => t + i.quantity, 0);
+        const existing = cart.find(i => i.id === cartId);
+        const available = features.batchExpiry ? sellableQuantity(variantData) : (variantData.quantity || 0);
         if ((variantData.quantity || 0) <= 0) {
             toast({ title: 'Out of stock', description: `${label} is out of stock.`, type: 'error' });
             return false;
         }
-        if (currentQty >= variantData.quantity) {
-            toast({ title: 'Stock limit reached', description: `Only ${variantData.quantity} of ${label} available.`, type: 'error' });
+        if (available <= 0) {
+            toast({ title: 'Only expired stock left', description: `All ${variantData.quantity} of ${label} are past expiry and can’t be sold.`, type: 'error' });
+            return false;
+        }
+        if (sameVariantQty >= available || (existing && serialNo)) {
+            const reason = existing && serialNo ? `Serial ${serialNo} is already on this bill.` : `Only ${available} of ${label} ${features.batchExpiry && available < variantData.quantity ? 'in date' : 'available'}.`;
+            toast({ title: existing && serialNo ? 'Already added' : 'Stock limit reached', description: reason, type: 'error' });
             return false;
         }
         addToCart({
@@ -342,17 +407,31 @@ const POS = () => {
             price: Number.parseFloat(variantData.price) || 0,
             gstRate: Number.parseFloat(variantData.gstRate) || 0,
             hsnCode: product.hsnCode,
+            mrp: variantData.mrp ?? null,
+            unit: features.looseItems ? (product.unit || 'pcs') : 'pcs',
             originalId: product.id,
             variantName,
-            maxStock: variantData.quantity
+            serialNo: serialNo || undefined,
+            maxStock: serialNo ? 1 : available - (sameVariantQty - (existing?.quantity || 0)),
         });
         if (!quiet) toast({ title: `${variantName === 'Default' ? product.name : variantName} added`, type: 'success' });
         return true;
     };
 
+    const submitSerial = () => {
+        const sp = serialPrompt;
+        const value = sp.value.trim().toUpperCase();
+        if (value.length < 4) { setSerialPrompt({ ...sp, error: 'Enter the full IMEI or serial number.' }); return; }
+        if (cart.some(i => i.serialNo === value)) { setSerialPrompt({ ...sp, error: 'This number is already on the bill.' }); return; }
+        const soldBefore = orders.some(o => o.status === 'completed' && o.type !== 'return' && (o.items || []).some(l => l.serialNo === value));
+        if (soldBefore && !sp.confirmResale) { setSerialPrompt({ ...sp, value, confirmResale: true, error: 'This number was sold before. Press Add again if it was returned or this is correct.' }); return; }
+        setSerialPrompt(null);
+        addVariantToCart(sp.product, sp.variantName, sp.variantData, { serialNo: value });
+    };
+
     const handleVariantSelect = (variantName, variantData) => {
         if (!activeProduct) return;
-        if (activeProduct.name.toLowerCase().includes('recharge')) {
+        if (features.recharge && activeProduct.name.toLowerCase().includes('recharge')) {
             setRechargeModal({ isOpen: true, variantName, variantData: { ...variantData, price: variantData.price || 0 } });
             setRechargeInputs({ number: '', amount: variantData.price ? variantData.price.toString() : '' });
             return;
@@ -373,7 +452,7 @@ const POS = () => {
         return added;
     };
 
-    useBarcodeScanner((code) => { if (!paymentModalOpen && !rechargeModal.isOpen) handleCode(code); });
+    useBarcodeScanner((code) => { if (!paymentModalOpen && !rechargeModal.isOpen && !serialPrompt) handleCode(code); });
 
     const handleSearchKeyDown = (e) => {
         if (e.key !== 'Enter') return;
@@ -757,6 +836,26 @@ const POS = () => {
                 </ModalFooter>
             </Modal>
 
+            {/* IMEI / serial number */}
+            <Modal isOpen={!!serialPrompt} onClose={() => setSerialPrompt(null)} title="IMEI / serial number" size="sm">
+                {serialPrompt && (
+                    <>
+                        <ModalBody className="space-y-2">
+                            <p className="text-sm text-slate-600">{serialPrompt.product.name}{serialPrompt.variantName !== 'Default' ? ` (${serialPrompt.variantName})` : ''}: scan or type the number on the box.</p>
+                            <Input autoFocus value={serialPrompt.value} aria-invalid={Boolean(serialPrompt.error)}
+                                onChange={e => setSerialPrompt({ ...serialPrompt, value: e.target.value, error: '', confirmResale: false })}
+                                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submitSerial(); } }}
+                                className="font-mono" placeholder="e.g. 356938035643809" />
+                            {serialPrompt.error && <p className="text-xs text-rose-600">{serialPrompt.error}</p>}
+                        </ModalBody>
+                        <ModalFooter>
+                            <Button variant="ghost" onClick={() => setSerialPrompt(null)}>Cancel</Button>
+                            <Button onClick={submitSerial}>Add to bill</Button>
+                        </ModalFooter>
+                    </>
+                )}
+            </Modal>
+
             {/* Payment Modal */}
             <PaymentModal
                 isOpen={paymentModalOpen}
@@ -765,6 +864,9 @@ const POS = () => {
                 onConfirm={handlePaymentConfirm}
                 sellerStateCode={getSellerStateCode()}
                 isComposition={isComposition}
+                features={features}
+                scheduledItems={features.scheduleH ? cart.filter(i => i.schedule).map(i => `${i.name.replace(' (Default)', '')} (${i.schedule})`) : []}
+                customers={customers}
             />
 
             {/* ── Thermal Receipt (Print Only) — rendered as portal so print CSS can target it directly ── */}
@@ -779,13 +881,13 @@ const POS = () => {
 };
 
 // ── Cart quantity input with local draft state ────────────────────────────────
-const CartQtyInput = ({ value, maxStock, onCommit, toast }) => {
+const CartQtyInput = ({ value, maxStock, onCommit, toast, decimal = false }) => {
     const [draft, setDraft] = useState(String(value));
     useEffect(() => { setDraft(String(value)); }, [value]);
 
     const commit = () => {
-        const n = Number.parseInt(draft, 10);
-        if (!n || n < 1) { setDraft(String(value)); return; }
+        const n = decimal ? Math.round(Number.parseFloat(draft) * 1000) / 1000 : Number.parseInt(draft, 10);
+        if (!n || n <= 0 || (!decimal && n < 1)) { setDraft(String(value)); return; }
         if (maxStock !== undefined && n > maxStock) {
             toast({ title: 'Stock limit', description: `Max ${maxStock} units.`, type: 'error' });
             setDraft(String(maxStock));
@@ -799,7 +901,10 @@ const CartQtyInput = ({ value, maxStock, onCommit, toast }) => {
         <input
             type="number"
             value={draft}
-            min="1"
+            min={decimal ? '0.001' : '1'}
+            step={decimal ? '0.001' : '1'}
+            inputMode={decimal ? 'decimal' : 'numeric'}
+            aria-label="Quantity"
             onChange={e => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={e => e.key === 'Enter' && commit()}
@@ -813,6 +918,7 @@ CartQtyInput.propTypes = {
     maxStock: PropTypes.number,
     onCommit: PropTypes.func.isRequired,
     toast: PropTypes.func.isRequired,
+    decimal: PropTypes.bool,
 };
 
 // ── Cart Panel ────────────────────────────────────────────────────────────────
@@ -843,6 +949,7 @@ const CartPanel = ({
                     <div className="flex justify-between items-start gap-2">
                         <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium text-slate-800 truncate">{item.name}</p>
+                            {item.serialNo && <p className="text-[11px] text-slate-500 font-mono">S/N {item.serialNo}</p>}
                             <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
                                 {item.isVariablePrice ? (
                                     <div className="flex items-center gap-1">
@@ -879,7 +986,9 @@ const CartPanel = ({
                                 maxStock={item.maxStock}
                                 onCommit={(n) => onUpdateQty(item.id, n)}
                                 toast={toast}
+                                decimal={isDecimalUnit(item.unit)}
                             />
+                            {item.unit && item.unit !== 'pcs' && <span className="text-[11px] text-slate-500">{item.unit}</span>}
                             <button
                                 onClick={() => {
                                     if (item.maxStock !== undefined && item.quantity >= item.maxStock) {

@@ -6,11 +6,12 @@ import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { Modal, ModalBody, ModalFooter } from '../components/ui/Modal';
 import { EmptyState } from '../components/ui/EmptyState';
-import { Receipt, Calendar, Search, FileText, TrendingUp, XCircle, Banknote, CreditCard, Smartphone, Eye, Download, ChevronLeft, ChevronRight, Printer } from 'lucide-react';
+import { Receipt, Calendar, Search, FileText, TrendingUp, XCircle, Banknote, CreditCard, Smartphone, Eye, Download, ChevronLeft, ChevronRight, Printer, Undo2 } from 'lucide-react';
 import PropTypes from 'prop-types';
 import { useToast } from '../context/ToastContext';
 import { Invoice } from '../components/receipt/Invoice';
 import { printRenderedReceipt } from '../lib/print';
+import { ReturnModal } from '../components/orders/ReturnModal';
 
 import ipcRenderer from '../lib/ipc';
 
@@ -74,7 +75,8 @@ FilterBtn.propTypes = {
 const ORDERS_PER_PAGE = 10;
 
 const Orders = () => {
-    const { orders, credits, cancelOrder, settings } = useShop();
+    const { orders, credits, cancelOrder, settings, features } = useShop();
+    const [returnOrder, setReturnOrder] = useState(null);
     const { toast } = useToast();
 
     const [statusFilter, setStatusFilter]  = useState('all');
@@ -391,10 +393,9 @@ const Orders = () => {
 
                                             {/* Order status */}
                                             <td className="px-4 py-3 text-center">
-                                                {isCancelled
-                                                    ? <Badge variant="danger"  className="text-[11px]">Cancelled</Badge>
-                                                    : <Badge variant="success" className="text-[11px]">Completed</Badge>
-                                                }
+                                                {isCancelled && <Badge variant="danger" className="text-[11px]">Cancelled</Badge>}
+                                                {!isCancelled && order.type === 'return' && <Badge variant="warning" className="text-[11px] whitespace-nowrap">Credit note</Badge>}
+                                                {!isCancelled && order.type !== 'return' && <Badge variant="success" className="text-[11px]">Completed</Badge>}
                                             </td>
 
                                             {/* Actions */}
@@ -406,7 +407,7 @@ const Orders = () => {
                                                     >
                                                         <Eye className="h-3.5 w-3.5" /> View
                                                     </button>
-                                                    {!isCancelled && (
+                                                    {!isCancelled && order.type !== 'return' && (
                                                         <button
                                                             onClick={() => setCancelConfirm({ id: order.id, total: order.finalTotal })}
                                                             className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors"
@@ -508,6 +509,11 @@ const Orders = () => {
                         </ModalBody>
                         <ModalFooter>
                             <Button variant="ghost" onClick={() => setViewOrder(null)}>Close</Button>
+                            {features.returns && viewOrder.type !== 'return' && viewOrder.status !== 'cancelled' && (
+                                <Button variant="outline" onClick={() => { setReturnOrder(viewOrder); setViewOrder(null); }} className="gap-2">
+                                    <Undo2 className="h-4 w-4" /> Return items
+                                </Button>
+                            )}
                             <Button variant="outline" onClick={handlePrint} disabled={pdfGenerating} className="gap-2">
                                 <Printer className="h-4 w-4" />
                                 {pdfGenerating && pdfAction === 'print' ? 'Printing…' : 'Print'}
@@ -520,6 +526,13 @@ const Orders = () => {
                     </>
                 )}
             </Modal>
+
+            <ReturnModal order={returnOrder} onClose={() => setReturnOrder(null)} onDone={(note) => {
+                setReturnOrder(null);
+                toast({ title: 'Return saved', description: `Credit note ${note.id} for ₹${Math.abs(note.finalTotal).toFixed(2)}. Stock updated.`, type: 'success' });
+                setPdfPortalData(note);
+                setPdfAction('print');
+            }} />
 
             {/* Receipt portal for PDF/print generation */}
             {pdfPortalData && createPortal(

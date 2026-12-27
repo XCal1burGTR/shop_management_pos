@@ -26,6 +26,9 @@ const PAGE_META = {
     settings:  { title: 'Settings',        subtitle: 'Configure your store',               icon: Settings,        color: 'text-slate-600',  bg: 'bg-slate-100' },
     users:     { title: 'User Management', subtitle: 'Manage staff accounts',              icon: User,            color: 'text-rose-600',   bg: 'bg-rose-50' },
     credit:    { title: 'Credits',         subtitle: 'Track credit sales and collections', icon: Wallet,          color: 'text-amber-600',  bg: 'bg-amber-50' },
+    customers: { title: 'Customers',       subtitle: 'Regular customers and their bills',  icon: User,            color: 'text-sky-600',    bg: 'bg-sky-50' },
+    purchases: { title: 'Purchases',       subtitle: 'Supplier bills and stock in',        icon: Package,         color: 'text-emerald-600',bg: 'bg-emerald-50' },
+    pharmacy:  { title: 'Expiry & Schedule H', subtitle: 'Expiring batches and the drug register', icon: Clock,   color: 'text-rose-600',   bg: 'bg-rose-50' },
 };
 
 const FieldLabel = ({ children }) => (

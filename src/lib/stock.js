@@ -33,10 +33,8 @@ export const sellableQuantity = (variant, today = new Date()) => {
     const total = Number(variant?.quantity) || 0;
     const batches = variant?.batches || [];
     if (!batches.length) return total;
-    const inBatches = batches.reduce((s, b) => s + b.quantity, 0);
     const expired = batches.filter((b) => isExpired(b.expiry, today)).reduce((s, b) => s + b.quantity, 0);
-    const untracked = Math.max(0, total - inBatches);
-    void untracked; // stock never put in a batch counts as sellable
+    // stock never put in a batch counts as sellable
     return Math.max(0, total - expired);
 };
 

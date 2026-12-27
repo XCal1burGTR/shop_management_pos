@@ -48,7 +48,8 @@ export const A4Invoice = ({ m, settings }) => {
                 </div>
                 <div>
                     <p style={S.title}>{m.title}</p>
-                    <p style={S.meta}><b>Invoice #:</b> {m.id}</p>
+                    <p style={S.meta}><b>{m.isReturn ? 'Credit note #' : 'Invoice #'}:</b> {m.id}</p>
+                    {m.refOrderId && <p style={S.meta}><b>Against invoice:</b> {m.refOrderId}</p>}
                     <p style={S.meta}><b>Date:</b> {m.date} {m.time}</p>
                     {m.placeOfSupply && <p style={S.meta}><b>Place of supply:</b> {stateLabel(m.placeOfSupply)}</p>}
                     {m.status === 'cancelled' && <p style={{ ...S.meta, color: '#dc2626', fontWeight: '700' }}>CANCELLED</p>}
@@ -91,6 +92,8 @@ export const A4Invoice = ({ m, settings }) => {
                                 {l.variantPart && <div style={{ fontSize: '10px', color: '#666' }}>{l.variantPart}</div>}
                                 {l.batchNo && <div style={{ fontSize: '10px', color: '#666' }}>Batch {l.batchNo}{l.expiryDate ? ` · Exp ${l.expiryDate}` : ''}</div>}
                                 {l.serialNo && <div style={{ fontSize: '10px', color: '#666' }}>S/N {l.serialNo}</div>}
+                                {l.warrantyUntil && <div style={{ fontSize: '10px', color: '#666' }}>Warranty till {l.warrantyUntil}</div>}
+                                {l.mrp > 0 && <div style={{ fontSize: '10px', color: '#666' }}>MRP ₹{Number(l.mrp).toFixed(2)}</div>}
                             </td>
                             <td style={{ ...S.td, fontSize: '10px', color: '#555' }}>{l.hsnCode || '—'}</td>
                             <td style={S.tdR}>{l.quantity}{l.unit && l.unit !== 'pcs' ? ` ${l.unit}` : ''}</td>
@@ -143,8 +146,10 @@ export const A4Invoice = ({ m, settings }) => {
                 </table>
             )}
 
+            {m.savings > 0 && <p style={{ textAlign: 'right', fontWeight: '700', color: '#16a34a', margin: '8px 0 0' }}>You saved {rs(m.savings)} on MRP</p>}
+
             <div style={S.box}>
-                <b>Payment:</b> {PAY_LABEL[m.paymentMethod] || 'Cash'}
+                <b>{m.isReturn ? 'Refund:' : 'Payment:'}</b> {PAY_LABEL[m.paymentMethod] || 'Cash'}
                 {m.tenderedAmount != null && <span style={{ marginLeft: '16px' }}>Tendered: {rs(m.tenderedAmount)}</span>}
                 {m.changeGiven > 0 && <span style={{ marginLeft: '16px' }}>Change: {rs(m.changeGiven)}</span>}
                 {m.cashier && <span style={{ marginLeft: '16px' }}>Billed by: {m.cashier.name || m.cashier.username}</span>}
@@ -205,7 +210,8 @@ export const ThermalReceipt = ({ m, settings, width }) => {
                 <div style={{ fontWeight: '700', marginTop: '3px' }}>{m.title}</div>
             </div>
             <div style={t.hr} />
-            <div>Bill: {m.id}</div>
+            <div>{m.isReturn ? 'Credit note' : 'Bill'}: {m.id}</div>
+            {m.refOrderId && <div>Against bill: {m.refOrderId}</div>}
             <div>{m.date} {m.time}</div>
             {m.cashier && <div>Cashier: {m.cashier.name || m.cashier.username}</div>}
             {m.buyer?.name && <div>To: {m.buyer.name}</div>}
@@ -219,6 +225,8 @@ export const ThermalReceipt = ({ m, settings, width }) => {
                 <div key={`${l.id}-${i}`} style={{ marginBottom: '3px' }}>
                     <div style={{ fontWeight: '700', wordBreak: 'break-word' }}>{l.baseName}{l.variantPart && l.variantPart !== 'Default' ? ` (${l.variantPart})` : ''}</div>
                     {(l.batchNo || l.serialNo) && <div style={{ fontSize: '0.9em' }}>{l.batchNo ? `B:${l.batchNo}${l.expiryDate ? ` E:${l.expiryDate}` : ''}` : `S/N ${l.serialNo}`}</div>}
+                    {l.warrantyUntil && <div style={{ fontSize: '0.9em' }}>Warranty till {l.warrantyUntil}</div>}
+                    {l.mrp > 0 && <div style={{ fontSize: '0.85em' }}>MRP {n2(l.mrp)}</div>}
                     <div style={t.row}>
                         <span>{l.quantity}{l.unit && l.unit !== 'pcs' ? l.unit : ''} x {n2(l.price)}{l.hsnCode ? `  HSN ${l.hsnCode}` : ''}</span>
                         <span>{n2(l.lineTotal)}</span>
@@ -234,8 +242,9 @@ export const ThermalReceipt = ({ m, settings, width }) => {
             {showTax && !m.interState && <div style={t.row}><span>SGST</span><span>{n2(m.totals.sgst)}</span></div>}
             {m.totals.roundOff !== 0 && <div style={t.row}><span>Round off</span><span>{m.totals.roundOff > 0 ? '+' : '-'}{n2(Math.abs(m.totals.roundOff))}</span></div>}
             <div style={{ ...t.row, ...t.big, marginTop: '3px' }}><span>TOTAL</span><span>{rs(m.totals.grandTotal)}</span></div>
+            {m.savings > 0 && <div style={{ ...t.center, fontWeight: '700' }}>You saved {rs(m.savings)} on MRP</div>}
             <div style={t.hr} />
-            <div style={t.row}><span>Paid by {PAY_LABEL[m.paymentMethod] || 'Cash'}</span>{m.tenderedAmount != null && <span>{rs(m.tenderedAmount)}</span>}</div>
+            <div style={t.row}><span>{m.isReturn ? 'Refund by' : 'Paid by'} {PAY_LABEL[m.paymentMethod] || 'Cash'}</span>{m.tenderedAmount != null && <span>{rs(m.tenderedAmount)}</span>}</div>
             {m.changeGiven > 0 && <div style={t.row}><span>Change</span><span>{rs(m.changeGiven)}</span></div>}
             {showTax && m.hsnSummary.length > 1 && (
                 <>

@@ -2,7 +2,7 @@ import PropTypes from 'prop-types';
 import { BRAND } from '../brand';
 import {
     LayoutDashboard, Receipt, Clock, Package,
-    Settings, ChevronLeft, X, Users, Wallet
+    Settings, ChevronLeft, X, Users, Wallet, Contact, Truck, Pill
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { useAuth } from '../context/AuthContext';
@@ -138,7 +138,16 @@ const Sidebar = ({ activePage, onNavigate, collapsed, setCollapsed, isMobileDraw
     const displayName = storeName;
     const displaySubtitle = isAdmin ? `${BRAND.productName} · Admin` : BRAND.productName;
     const initial = displayName.charAt(0).toUpperCase();
-    const navItems = isAdmin ? ADMIN_NAV : STAFF_NAV;
+    const { features } = useShop();
+    const staffNav = [
+        ...STAFF_NAV.slice(0, 4),
+        ...(features.customers ? [{ id: 'customers', label: 'Customers', icon: Contact }] : []),
+        ...STAFF_NAV.slice(4, 5),
+        ...(features.purchases ? [{ id: 'purchases', label: 'Purchases', icon: Truck }] : []),
+        ...((features.batchExpiry || features.scheduleH) ? [{ id: 'pharmacy', label: 'Expiry & Schedule H', icon: Pill }] : []),
+        ...STAFF_NAV.slice(5),
+    ];
+    const navItems = isAdmin ? ADMIN_NAV : staffNav;
 
     return (
         <aside className={cn(
