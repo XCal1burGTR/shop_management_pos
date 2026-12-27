@@ -73,3 +73,6 @@ Thumbs.db
 # Misc
 *.tgz
 *.swp
+
+# Licence signing keys: NEVER commit
+licence-keys/

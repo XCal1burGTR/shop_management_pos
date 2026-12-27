@@ -1,12 +1,12 @@
 import PropTypes from 'prop-types';
+import { BRAND } from '../brand';
 import {
     LayoutDashboard, Receipt, Clock, Package,
-    Settings, ChevronLeft, X, Users, Wallet
+    Settings, ChevronLeft, X, Users, Wallet, Contact, Truck, Pill
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { useAuth } from '../context/AuthContext';
 import { cn } from '../utils/cn';
-import XyberixLogo from '../assets/xyberixcorelogo.png';
 
 const STAFF_NAV = [
     { id: 'dashboard', label: 'Dashboard',     icon: LayoutDashboard },
@@ -20,6 +20,7 @@ const STAFF_NAV = [
 const ADMIN_NAV = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'users',     label: 'Users',     icon: Users },
+    { id: 'settings',  label: 'Settings',  icon: Settings },
 ];
 
 const NavItem = ({ id, label, icon: Icon, active, collapsed, hasBadge, pendingCreditsCount, onNavigate }) => {
@@ -108,12 +109,7 @@ NavItem.propTypes = {
 };
 
 const BrandLogo = ({ isAdmin, settings, collapsed, initial }) => {
-    if (isAdmin) {
-        return (
-            <img src={XyberixLogo} alt="Xyberix Core"
-                className={cn('object-cover flex-shrink-0 transition-all duration-300 rounded-xl', collapsed ? 'h-10 w-10' : 'h-16 w-16')} />
-        );
-    }
+    void isAdmin;
     if (settings.logo) {
         return (
             <img src={settings.logo} alt="Logo"
@@ -139,10 +135,19 @@ const Sidebar = ({ activePage, onNavigate, collapsed, setCollapsed, isMobileDraw
     const { isAdmin } = useAuth();
     const pendingCreditsCount = (credits || []).filter(c => c.status === 'pending').length;
     const storeName = settings.storeName || 'My Store';
-    const displayName = isAdmin ? 'Xyberix Core' : storeName;
-    const displaySubtitle = isAdmin ? 'Smart POS System' : 'POS System';
+    const displayName = storeName;
+    const displaySubtitle = isAdmin ? `${BRAND.productName} · Admin` : BRAND.productName;
     const initial = displayName.charAt(0).toUpperCase();
-    const navItems = isAdmin ? ADMIN_NAV : STAFF_NAV;
+    const { features } = useShop();
+    const staffNav = [
+        ...STAFF_NAV.slice(0, 4),
+        ...(features.customers ? [{ id: 'customers', label: 'Customers', icon: Contact }] : []),
+        ...STAFF_NAV.slice(4, 5),
+        ...(features.purchases ? [{ id: 'purchases', label: 'Purchases', icon: Truck }] : []),
+        ...((features.batchExpiry || features.scheduleH) ? [{ id: 'pharmacy', label: 'Expiry & Schedule H', icon: Pill }] : []),
+        ...STAFF_NAV.slice(5),
+    ];
+    const navItems = isAdmin ? ADMIN_NAV : staffNav;
 
     return (
         <aside className={cn(

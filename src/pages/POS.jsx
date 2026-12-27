@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useShop } from '../context/ShopContext';
 import { Button } from '../components/ui/Button';
@@ -15,8 +15,17 @@ import {
 } from 'lucide-react';
 import PropTypes from 'prop-types';
 import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
+import { Invoice } from '../components/receipt/Invoice';
+import { useLicence } from '../context/LicenceContext';
+import { LicencePanel } from '../components/licence/LicencePanel';
+import { findByCode, useBarcodeScanner } from '../lib/barcode';
+import { printRenderedReceipt } from '../lib/print';
+import { sellableQuantity } from '../lib/stock';
+import { isDecimalUnit } from '../lib/profiles';
+import { gstinError, stateCodeFromGstin, INDIAN_STATES } from '../lib/gst';
+import { rateFor } from '../lib/tax';
 
-const { ipcRenderer } = globalThis.require('electron');
 
 // ── Payment method config ─────────────────────────────────────────────────────
 const PAYMENT_METHODS = [
@@ -26,14 +35,22 @@ const PAYMENT_METHODS = [
 ];
 
 // ── Checkout / Payment Modal ──────────────────────────────────────────────────
-const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
+const EMPTY_CUSTOMER = { name: '', phone: '', address: '', gstin: '', stateCode: '', patientName: '', doctorName: '', doctorRegNo: '' };
+
+const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm, sellerStateCode, noGst, features = {}, scheduledItems = [], customers = [] }) => {
     const [method, setMethod] = useState('cash');
     const [paid, setPaid] = useState('');
-    const [customer, setCustomer] = useState({ name: '', phone: '', address: '' });
+    const [customer, setCustomer] = useState(EMPTY_CUSTOMER);
+    const [showGst, setShowGst] = useState(false);
+    const [gstinTouched, setGstinTouched] = useState(false);
 
     useEffect(() => {
-        if (isOpen) { setMethod('cash'); setPaid(''); setCustomer({ name: '', phone: '', address: '' }); }
+        if (isOpen) { setMethod('cash'); setPaid(''); setCustomer(EMPTY_CUSTOMER); setShowGst(false); setGstinTouched(false); }
     }, [isOpen]);
+
+    const gstinMsg = customer.gstin.trim() ? gstinError(customer.gstin) : '';
+    const placeOfSupply = stateCodeFromGstin(customer.gstin) || customer.stateCode || sellerStateCode || '';
+    const isInterState = Boolean(!noGst && sellerStateCode && placeOfSupply && placeOfSupply !== sellerStateCode);
 
     const paidNum = Number.parseFloat(paid) || 0;
     // UPI/Card with empty input → treat as full payment
@@ -41,8 +58,17 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
     const change = method === 'cash' ? Math.max(0, effectivePaid - finalTotal) : 0;
     const pendingAmount = paid !== '' && effectivePaid < finalTotal ? finalTotal - effectivePaid : 0;
     const isCreditSale = pendingAmount > 0;
+    const needsRx = features.scheduleH && scheduledItems.length > 0;
+    const rxMissing = needsRx && (!customer.patientName.trim() || !customer.doctorName.trim());
+    const phoneMatches = features.customers && customer.phone.trim().length >= 3
+        ? customers.filter(c => c.phone?.includes(customer.phone.trim()) && c.phone !== customer.phone.trim()).slice(0, 4)
+        : [];
+    const pickCustomer = (c) => setCustomer(p => ({ ...p, name: c.name || p.name, phone: c.phone || p.phone, gstin: c.gstin || p.gstin, address: c.address || p.address }));
+
     let isValid;
-    if (isCreditSale) {
+    if (gstinMsg || rxMissing) {
+        isValid = false;
+    } else if (isCreditSale) {
         isValid = customer.name.trim() !== '';
     } else if (method === 'cash') {
         isValid = effectivePaid >= finalTotal;
@@ -53,7 +79,6 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
     const handleMethodChange = (m) => {
         setMethod(m);
         setPaid('');
-        setCustomer({ name: '', phone: '', address: '' });
     };
 
     const handleConfirm = () => {
@@ -65,8 +90,16 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
             isCreditSale,
             creditCustomer: isCreditSale ? customer : null,
             pendingAmount: isCreditSale ? pendingAmount : 0,
+            buyer: (customer.name || customer.phone || customer.gstin || customer.patientName)
+                ? {
+                    name: customer.name.trim(), phone: customer.phone.trim(), address: customer.address.trim(), gstin: customer.gstin.trim().toUpperCase(),
+                    ...(customer.patientName.trim() ? { patientName: customer.patientName.trim() } : {}),
+                    ...(customer.doctorName.trim() ? { doctorName: customer.doctorName.trim(), doctorRegNo: customer.doctorRegNo.trim() } : {}),
+                }
+                : null,
+            placeOfSupply,
         });
-        setMethod('cash'); setPaid(''); setCustomer({ name: '', phone: '', address: '' });
+        setMethod('cash'); setPaid(''); setCustomer(EMPTY_CUSTOMER);
     };
 
     const exactAmt = String(finalTotal.toFixed(2));
@@ -175,6 +208,77 @@ const PaymentModal = ({ isOpen, onClose, finalTotal, onConfirm }) => {
                             </div>
                         </div>
                     )}
+
+                    {/* Regular customer: find by phone */}
+                    {features.customers && !isCreditSale && (
+                        <div className="space-y-1.5">
+                            <label htmlFor="pay-phone" className="text-xs font-semibold text-slate-500 uppercase tracking-wide block">Customer phone (optional)</label>
+                            <Input id="pay-phone" type="tel" value={customer.phone} placeholder="Saves the customer for next time"
+                                onChange={e => setCustomer(p => ({ ...p, phone: e.target.value.replaceAll(/[^0-9+]/g, '') }))} className="h-9" />
+                            {phoneMatches.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                    {phoneMatches.map(c => (
+                                        <button key={c.id} type="button" onClick={() => pickCustomer(c)} className="text-xs px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700">
+                                            {c.name || 'Customer'} · {c.phone}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                            {customer.phone && !isCreditSale && (
+                                <Input placeholder="Customer name" value={customer.name} onChange={e => setCustomer(p => ({ ...p, name: e.target.value }))} className="h-9" />
+                            )}
+                        </div>
+                    )}
+
+                    {/* Prescription details (pharmacy) */}
+                    {(features.patientDoctor || needsRx) && (
+                        <div className={cn('space-y-2 p-3 rounded-xl border', needsRx ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200')}>
+                            <p className="text-xs font-semibold text-slate-600">
+                                {needsRx ? `Prescription needed for ${scheduledItems.join(', ')}` : 'Patient and doctor (optional)'}
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <Input placeholder={needsRx ? 'Patient name *' : 'Patient name'} value={customer.patientName} onChange={e => setCustomer(p => ({ ...p, patientName: e.target.value }))} className="h-9" aria-invalid={needsRx && !customer.patientName.trim()} />
+                                <Input placeholder={needsRx ? 'Doctor name *' : 'Doctor name'} value={customer.doctorName} onChange={e => setCustomer(p => ({ ...p, doctorName: e.target.value }))} className="h-9" aria-invalid={needsRx && !customer.doctorName.trim()} />
+                                {needsRx && <Input placeholder="Doctor’s registration no." value={customer.doctorRegNo} onChange={e => setCustomer(p => ({ ...p, doctorRegNo: e.target.value }))} className="h-9 sm:col-span-2" />}
+                            </div>
+                            {rxMissing && <p className="text-[11px] text-rose-600">Enter the patient and doctor names to bill Schedule H drugs. They go in the Schedule H register.</p>}
+                        </div>
+                    )}
+
+                    {/* Business customer (B2B) — GSTIN and place of supply */}
+                    {!noGst && (
+                        <div className="rounded-xl border border-slate-200">
+                            <button type="button" onClick={() => setShowGst(v => !v)}
+                                className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-semibold text-slate-600">
+                                <span>Business customer? Add GSTIN</span>
+                                <span className="text-slate-400">{showGst ? 'Hide' : 'Add'}</span>
+                            </button>
+                            {showGst && (
+                                <div className="px-3 pb-3 space-y-2">
+                                    {!isCreditSale && (
+                                        <Input placeholder="Customer or business name" value={customer.name}
+                                            onChange={e => setCustomer(p => ({ ...p, name: e.target.value }))} className="h-9" />
+                                    )}
+                                    <div>
+                                        <Input placeholder="GSTIN, e.g. 21ABCDE1234F1Z5" value={customer.gstin} maxLength={15}
+                                            aria-invalid={Boolean(gstinTouched && gstinMsg)}
+                                            onChange={e => { setGstinTouched(true); setCustomer(p => ({ ...p, gstin: e.target.value.toUpperCase().replaceAll(' ', '') })); }}
+                                            className={cn('h-9 uppercase', gstinTouched && gstinMsg && 'border-rose-300 focus:border-rose-400')} />
+                                        {gstinTouched && gstinMsg && <p className="text-[11px] text-rose-600 mt-1">{gstinMsg}</p>}
+                                    </div>
+                                    {!stateCodeFromGstin(customer.gstin) && (
+                                        <Select value={customer.stateCode} onChange={e => setCustomer(p => ({ ...p, stateCode: e.target.value }))} className="h-9 text-xs">
+                                            <option value="">Place of supply: same state as shop</option>
+                                            {Object.entries(INDIAN_STATES).map(([code, name]) => <option key={code} value={code}>{name} ({code})</option>)}
+                                        </Select>
+                                    )}
+                                    <p className="text-[11px] text-slate-500">
+                                        {isInterState ? 'Other state: this bill will charge IGST.' : 'Same state: this bill will charge CGST + SGST.'}
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
             </ModalBody>
             <ModalFooter>
@@ -192,16 +296,24 @@ PaymentModal.propTypes = {
     onClose: PropTypes.func.isRequired,
     finalTotal: PropTypes.number.isRequired,
     onConfirm: PropTypes.func.isRequired,
+    sellerStateCode: PropTypes.string,
+    noGst: PropTypes.bool,
+    features: PropTypes.object,
+    scheduledItems: PropTypes.array,
+    customers: PropTypes.array,
 };
 
 // ── Main POS Component ────────────────────────────────────────────────────────
 const POS = () => {
     const {
-        inventory, cart, settings,
+        inventory, cart, settings, features, orders, customers,
         addToCart, removeFromCart, updateCartQuantity,
-        updateCartPrice, clearCart, processSale, getNextInvoiceId, addCredit
+        updateCartPrice, clearCart, processSale, getNextInvoiceId, addCredit,
+        buildInvoice, getSellerStateCode
     } = useShop();
     const { toast } = useToast();
+    const { currentUser } = useAuth();
+    const licence = useLicence();
 
     const [searchTerm, setSearchTerm] = useState('');
     const [discountType, setDiscountType] = useState('percent');
@@ -212,32 +324,33 @@ const POS = () => {
     const [rechargeInputs, setRechargeInputs] = useState({ number: '', amount: '' });
     const [cartOpen, setCartOpen] = useState(false);
     const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+    const [serialPrompt, setSerialPrompt] = useState(null);
 
-    // Trigger print after React renders the receipt portal
+    // Print after React renders the receipt portal.
     useEffect(() => {
         if (!printData) return;
         const timer = setTimeout(async () => {
             try {
-                const area = document.querySelector('.receipt-print-area');
-                if (area) {
-                    await ipcRenderer.invoke('print-receipt', area.innerHTML);
-                }
+                const res = await printRenderedReceipt(settings);
+                if (!res.ok) toast({ title: 'Bill saved, but it didn’t print', description: `${String(res.error).replace(/\.?$/, '.')} You can print it again from Order History.`, type: 'error' });
             } finally {
                 setPrintData(null);
             }
         }, 300);
         return () => clearTimeout(timer);
-    }, [printData]);
+    }, [printData]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const filteredProducts = inventory.filter(p => {
         const term = searchTerm.toLowerCase();
         if (!term) return true;
         if (p.name.toLowerCase().includes(term)) return true;
         if (p.hsnCode?.toLowerCase().includes(term)) return true;
+        if (features.bookFields && [p.isbn, p.author, p.publisher].some(x => x?.toLowerCase().includes(term))) return true;
         if (p.variants) {
             return Object.entries(p.variants).some(([vName, vData]) =>
                 vName.toLowerCase().includes(term) ||
-                vData.code?.toLowerCase().includes(term)
+                vData.code?.toLowerCase().includes(term) ||
+                vData.barcode?.toLowerCase().includes(term)
             );
         }
         return false;
@@ -262,35 +375,99 @@ const POS = () => {
         }
     };
 
+    /** Add one unit of a product variant to the cart, respecting stock. Returns true if added. */
+    const addVariantToCart = (product, variantName, variantData, { quiet = false, serialNo = '' } = {}) => {
+        const label = variantName === 'Default' ? product.name : `${product.name} (${variantName})`;
+        // Serial-tracked items (phones etc.): one cart line per unit, ask for the IMEI/serial first.
+        if (features.serials && product.trackSerial && !serialNo) {
+            setSerialPrompt({ product, variantName, variantData, value: '', error: '' });
+            return false;
+        }
+        const cartId = serialNo ? `${product.id}-${variantName}-${serialNo}` : `${product.id}-${variantName}`;
+        const sameVariantQty = cart.filter(i => i.originalId === product.id && i.variantName === variantName).reduce((t, i) => t + i.quantity, 0);
+        const existing = cart.find(i => i.id === cartId);
+        const available = features.batchExpiry ? sellableQuantity(variantData) : (variantData.quantity || 0);
+        if ((variantData.quantity || 0) <= 0) {
+            toast({ title: 'Out of stock', description: `${label} is out of stock.`, type: 'error' });
+            return false;
+        }
+        if (available <= 0) {
+            toast({ title: 'Only expired stock left', description: `All ${variantData.quantity} of ${label} are past expiry and can’t be sold.`, type: 'error' });
+            return false;
+        }
+        if (sameVariantQty >= available || (existing && serialNo)) {
+            const reason = existing && serialNo ? `Serial ${serialNo} is already on this bill.` : `Only ${available} of ${label} ${features.batchExpiry && available < variantData.quantity ? 'in date' : 'available'}.`;
+            toast({ title: existing && serialNo ? 'Already added' : 'Stock limit reached', description: reason, type: 'error' });
+            return false;
+        }
+        addToCart({
+            ...product,
+            id: cartId,
+            name: `${product.name} (${variantName})`,
+            price: Number.parseFloat(variantData.price) || 0,
+            gstRate: Number.parseFloat(variantData.gstRate) || 0,
+            taxRateId: variantData.taxRateId || product.taxRateId || '',
+            hsnCode: product.hsnCode,
+            mrp: variantData.mrp ?? null,
+            unit: features.looseItems ? (product.unit || 'pcs') : 'pcs',
+            originalId: product.id,
+            variantName,
+            serialNo: serialNo || undefined,
+            maxStock: serialNo ? 1 : available - (sameVariantQty - (existing?.quantity || 0)),
+        });
+        if (!quiet) toast({ title: `${variantName === 'Default' ? product.name : variantName} added`, type: 'success' });
+        return true;
+    };
+
+    const submitSerial = () => {
+        const sp = serialPrompt;
+        const value = sp.value.trim().toUpperCase();
+        if (value.length < 4) { setSerialPrompt({ ...sp, error: 'Enter the full IMEI or serial number.' }); return; }
+        if (cart.some(i => i.serialNo === value)) { setSerialPrompt({ ...sp, error: 'This number is already on the bill.' }); return; }
+        const soldBefore = orders.some(o => o.status === 'completed' && o.type !== 'return' && (o.items || []).some(l => l.serialNo === value));
+        if (soldBefore && !sp.confirmResale) { setSerialPrompt({ ...sp, value, confirmResale: true, error: 'This number was sold before. Press Add again if it was returned or this is correct.' }); return; }
+        setSerialPrompt(null);
+        addVariantToCart(sp.product, sp.variantName, sp.variantData, { serialNo: value });
+    };
+
     const handleVariantSelect = (variantName, variantData) => {
         if (!activeProduct) return;
-        if (activeProduct.name.toLowerCase().includes('recharge')) {
+        if (features.recharge && activeProduct.name.toLowerCase().includes('recharge')) {
             setRechargeModal({ isOpen: true, variantName, variantData: { ...variantData, price: variantData.price || 0 } });
             setRechargeInputs({ number: '', amount: variantData.price ? variantData.price.toString() : '' });
             return;
         }
-        const cartId = `${activeProduct.id}-${variantName}`;
-        const existing = cart.find(i => i.id === cartId);
-        const currentQty = existing ? existing.quantity : 0;
-        if (variantData.quantity <= 0) {
-            toast({ title: 'Out of stock', description: `${variantName} is out of stock.`, type: 'error' });
-            return;
+        addVariantToCart(activeProduct, variantName, variantData);
+    };
+
+    /** A scanned or typed code: add the matching item straight to the bill. */
+    const handleCode = (raw) => {
+        const hit = findByCode(inventory, raw);
+        if (!hit) {
+            toast({ title: 'No product with this code', description: `“${raw}” isn’t on any product yet. Add it as a barcode in Products.`, type: 'error' });
+            return false;
         }
-        if (currentQty >= variantData.quantity) {
-            toast({ title: 'Stock limit reached', description: `Only ${variantData.quantity} of ${variantName} available.`, type: 'error' });
-            return;
+        if (hit.product.isVariablePrice) { setActiveProduct(null); handleProductClick(hit.product); return true; }
+        const added = addVariantToCart(hit.product, hit.variantName, hit.variant, { quiet: true });
+        if (added) toast({ title: 'Added', description: hit.variantName === 'Default' ? hit.product.name : `${hit.product.name} (${hit.variantName})`, type: 'success' });
+        return added;
+    };
+
+    useBarcodeScanner((code) => { if (!paymentModalOpen && !rechargeModal.isOpen && !serialPrompt) handleCode(code); });
+
+    const handleSearchKeyDown = (e) => {
+        if (e.key !== 'Enter') return;
+        const term = searchTerm.trim();
+        if (!term) return;
+        e.preventDefault();
+        if (findByCode(inventory, term)) {
+            handleCode(term);
+            setSearchTerm('');
+        } else if (filteredProducts.length === 1) {
+            handleProductClick(filteredProducts[0]);
+        } else {
+            toast({ title: filteredProducts.length ? 'Pick the product from the list' : 'No match', description: filteredProducts.length ? `${filteredProducts.length} products match “${term}”.` : 'Check the spelling or scan the barcode.', type: 'info' });
         }
-        addToCart({
-            ...activeProduct,
-            id: cartId,
-            name: `${activeProduct.name} (${variantName})`,
-            price: Number.parseFloat(variantData.price) || 0,
-            gstRate: Number.parseFloat(variantData.gstRate) || 0,
-            originalId: activeProduct.id,
-            variantName,
-            maxStock: variantData.quantity
-        });
-        toast({ title: `${variantName} added`, type: 'success' });
     };
 
     const handleRechargeSubmit = () => {
@@ -309,6 +486,7 @@ const POS = () => {
             name: `${activeProduct.name} (${variantName}) - ${number}`,
             price: Number.parseFloat(amount) || 0,
             gstRate: Number.isNaN(safeGst) ? 0 : safeGst,
+            taxRateId: variantData?.taxRateId || activeProduct?.taxRateId || '',
             quantity: 1,
             originalId: activeProduct.id,
             variantName,
@@ -320,56 +498,53 @@ const POS = () => {
         setActiveProduct(null);
     };
 
-    const calculateTotals = () => {
-        let subtotal = 0, totalGst = 0;
-        cart.forEach(item => {
-            const t = item.price * item.quantity;
-            subtotal += t;
-            totalGst += (t * (item.gstRate || 0)) / 100;
-        });
-        const grossTotal = subtotal + totalGst;
-        const discountAmount = discountType === 'percent'
-            ? (grossTotal * (Number.parseFloat(discountValue) || 0)) / 100
-            : Number.parseFloat(discountValue) || 0;
-        return { subtotal, totalGst, grossTotal, discountAmount, finalTotal: Math.max(0, grossTotal - discountAmount) };
-    };
-
-    const { subtotal, totalGst, grossTotal, discountAmount, finalTotal } = calculateTotals();
+    // Live bill: same maths as the saved invoice (discount before tax, MRP option, round-off).
+    const discount = { type: discountType, value: Number.parseFloat(discountValue) || 0 };
+    const liveInvoice = buildInvoice(cart, discount);
+    const totals = liveInvoice.totals;
+    const finalTotal = totals.grandTotal;
+    const noGst = liveInvoice.scheme !== 'regular'; // composition, or not GST registered: no GST on the bill
 
     const handlePaymentConfirm = (paymentInfo) => {
         if (cart.length === 0) return;
 
         const invoiceId = getNextInvoiceId();
-        const now = new Date();
-        const orderDetails = {
-            id: invoiceId,
-            date: now.toLocaleDateString(),
-            time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            items: [...cart],
-            totals: { subtotal, totalGst, grossTotal, discountAmount, finalTotal },
-            paymentMethod: paymentInfo.method,
-            tenderedAmount: paymentInfo.tenderedAmount,
-            changeGiven: paymentInfo.changeGiven,
-        };
-        setPrintData(orderDetails);
-        processSale(cart, { type: discountType, value: discountValue, amount: discountAmount }, paymentInfo, invoiceId);
+        const cashier = currentUser ? { id: currentUser.id, username: currentUser.username, name: currentUser.name || null } : null;
+        const buyer = paymentInfo.buyer || (paymentInfo.creditCustomer ? {
+            name: paymentInfo.creditCustomer.name, phone: paymentInfo.creditCustomer.phone || '',
+            address: paymentInfo.creditCustomer.address || '', gstin: '',
+        } : null);
+        const order = processSale(cart, discount, paymentInfo, invoiceId, {
+            buyer, placeOfSupply: paymentInfo.placeOfSupply || '', cashier,
+        });
+        if (settings.autoPrint !== false) setPrintData(order);
         if (paymentInfo.isCreditSale && paymentInfo.creditCustomer) {
             addCredit({
                 orderId: invoiceId,
                 customerName: paymentInfo.creditCustomer.name,
                 customerPhone: paymentInfo.creditCustomer.phone || '',
                 customerAddress: paymentInfo.creditCustomer.address || '',
-                totalAmount: finalTotal,
+                totalAmount: order.finalTotal,
                 paidAmount: paymentInfo.tenderedAmount || 0,
-                pendingAmount: paymentInfo.pendingAmount,
+                pendingAmount: Math.max(0, order.finalTotal - (paymentInfo.tenderedAmount || 0)),
                 date: new Date().toISOString(),
             });
         }
-        toast({ title: 'Sale completed', type: 'success' });
+        toast({ title: 'Sale completed', description: `Bill ${invoiceId} saved.`, type: 'success' });
         setDiscountValue(0);
         setCartOpen(false);
         setPaymentModalOpen(false);
     };
+
+    if (licence?.status && !licence.status.canBill) {
+        return (
+            <div className="max-w-lg mx-auto bg-white border border-slate-200 rounded-2xl p-6 shadow-card space-y-4">
+                <h2 className="text-lg font-bold text-slate-900">Activate RetailOS to keep billing</h2>
+                <p className="text-sm text-slate-500">Your products, bills and credits are all still here. You can view them anytime.</p>
+                <LicencePanel compact />
+            </div>
+        );
+    }
 
     return (
         <div className="flex h-[calc(100vh-8rem)] gap-5 relative">
@@ -382,18 +557,23 @@ const POS = () => {
                     <div className="relative z-10 flex-shrink-0">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
                         <Input
-                            placeholder="Search products..."
+                            placeholder="Search, or scan a barcode and press Enter"
                             className="pl-9 h-10"
                             value={searchTerm}
                             onChange={e => setSearchTerm(e.target.value)}
+                            onKeyDown={handleSearchKeyDown}
+                            autoFocus
+                            aria-label="Search products or scan barcode"
                         />
                     </div>
 
                     <div className="flex-1 overflow-y-auto custom-scrollbar">
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 xl:grid-cols-4 gap-3 content-start pb-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 content-start pb-4">
                             {filteredProducts.length === 0 ? (
                                 <div className="col-span-full">
-                                    <EmptyState icon={Package} title="No products found" description="Try a different search term." />
+                                    {inventory.length === 0
+                                        ? <EmptyState icon={Package} title="No products yet" description="Add your first product in Products, then it shows up here for billing." />
+                                        : <EmptyState icon={Package} title={`No products match “${searchTerm}”`} description="Check the spelling, search by code or barcode, or clear the search to see everything." />}
                                 </div>
                             ) : filteredProducts.map(product => {
                                 const variantEntries = (!product.isVariablePrice && product.variants) ? Object.entries(product.variants) : [];
@@ -418,7 +598,7 @@ const POS = () => {
 
                                         {/* Header row */}
                                         <div className="relative flex items-start justify-between gap-1">
-                                            <h3 className="font-semibold text-slate-800 text-sm leading-tight">{product.name}</h3>
+                                            <h3 className="font-semibold text-slate-800 text-sm leading-tight break-words min-w-0">{product.name}</h3>
                                             {product.isVariablePrice && (
                                                 <Badge variant="purple" className="text-[10px] flex-shrink-0">Service</Badge>
                                             )}
@@ -538,7 +718,7 @@ const POS = () => {
                                                     </div>
                                                     <h4 className="font-semibold text-xs text-slate-800 leading-tight mb-2 line-clamp-2 group-hover:text-indigo-700 transition-colors">{vName}</h4>
                                                     <div className="flex justify-between items-center border-t border-slate-100 pt-1.5">
-                                                        <span className="text-[10px] text-slate-400">GST {vData.gstRate ?? activeProduct.gstRate}%</span>
+                                                        <span className="text-[10px] text-slate-400">{noGst ? '' : `GST ${rateFor({ taxRateId: vData.taxRateId || activeProduct.taxRateId, gstRate: vData.gstRate ?? activeProduct.gstRate }, settings)}%`}</span>
                                                         <span className="font-bold text-sm text-indigo-600">₹{vData.price || activeProduct.price}</span>
                                                     </div>
                                                 </button>
@@ -557,10 +737,9 @@ const POS = () => {
                         cart={cart}
                         discountType={discountType}
                         discountValue={discountValue}
-                        subtotal={subtotal}
-                        totalGst={totalGst}
-                        discountAmount={discountAmount}
-                        finalTotal={finalTotal}
+                        totals={totals}
+                        interState={liveInvoice.interState}
+                        noGst={noGst}
                         onDiscountTypeChange={setDiscountType}
                         onDiscountValueChange={setDiscountValue}
                         onUpdateQty={updateCartQuantity}
@@ -606,10 +785,9 @@ const POS = () => {
                                 cart={cart}
                                 discountType={discountType}
                                 discountValue={discountValue}
-                                subtotal={subtotal}
-                                totalGst={totalGst}
-                                discountAmount={discountAmount}
-                                finalTotal={finalTotal}
+                                totals={totals}
+                                interState={liveInvoice.interState}
+                                noGst={noGst}
                                 onDiscountTypeChange={setDiscountType}
                                 onDiscountValueChange={setDiscountValue}
                                 onUpdateQty={updateCartQuantity}
@@ -660,18 +838,43 @@ const POS = () => {
                 </ModalFooter>
             </Modal>
 
+            {/* IMEI / serial number */}
+            <Modal isOpen={!!serialPrompt} onClose={() => setSerialPrompt(null)} title="IMEI / serial number" size="sm">
+                {serialPrompt && (
+                    <>
+                        <ModalBody className="space-y-2">
+                            <p className="text-sm text-slate-600">{serialPrompt.product.name}{serialPrompt.variantName !== 'Default' ? ` (${serialPrompt.variantName})` : ''}: scan or type the number on the box.</p>
+                            <Input autoFocus value={serialPrompt.value} aria-invalid={Boolean(serialPrompt.error)}
+                                onChange={e => setSerialPrompt({ ...serialPrompt, value: e.target.value, error: '', confirmResale: false })}
+                                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submitSerial(); } }}
+                                className="font-mono" placeholder="e.g. 356938035643809" />
+                            {serialPrompt.error && <p className="text-xs text-rose-600">{serialPrompt.error}</p>}
+                        </ModalBody>
+                        <ModalFooter>
+                            <Button variant="ghost" onClick={() => setSerialPrompt(null)}>Cancel</Button>
+                            <Button onClick={submitSerial}>Add to bill</Button>
+                        </ModalFooter>
+                    </>
+                )}
+            </Modal>
+
             {/* Payment Modal */}
             <PaymentModal
                 isOpen={paymentModalOpen}
                 onClose={() => setPaymentModalOpen(false)}
                 finalTotal={finalTotal}
                 onConfirm={handlePaymentConfirm}
+                sellerStateCode={getSellerStateCode()}
+                noGst={noGst}
+                features={features}
+                scheduledItems={features.scheduleH ? cart.filter(i => i.schedule).map(i => `${i.name.replace(' (Default)', '')} (${i.schedule})`) : []}
+                customers={customers}
             />
 
             {/* ── Thermal Receipt (Print Only) — rendered as portal so print CSS can target it directly ── */}
             {printData && createPortal(
                 <div className="receipt-print-area">
-                    <ThermalReceipt data={printData} settings={settings} />
+                    <Invoice order={printData} settings={settings} format={settings.receiptFormat || 'a4'} />
                 </div>,
                 document.body
             )}
@@ -680,13 +883,13 @@ const POS = () => {
 };
 
 // ── Cart quantity input with local draft state ────────────────────────────────
-const CartQtyInput = ({ value, maxStock, onCommit, toast }) => {
+const CartQtyInput = ({ value, maxStock, onCommit, toast, decimal = false }) => {
     const [draft, setDraft] = useState(String(value));
     useEffect(() => { setDraft(String(value)); }, [value]);
 
     const commit = () => {
-        const n = Number.parseInt(draft, 10);
-        if (!n || n < 1) { setDraft(String(value)); return; }
+        const n = decimal ? Math.round(Number.parseFloat(draft) * 1000) / 1000 : Number.parseInt(draft, 10);
+        if (!n || n <= 0 || (!decimal && n < 1)) { setDraft(String(value)); return; }
         if (maxStock !== undefined && n > maxStock) {
             toast({ title: 'Stock limit', description: `Max ${maxStock} units.`, type: 'error' });
             setDraft(String(maxStock));
@@ -700,7 +903,10 @@ const CartQtyInput = ({ value, maxStock, onCommit, toast }) => {
         <input
             type="number"
             value={draft}
-            min="1"
+            min={decimal ? '0.001' : '1'}
+            step={decimal ? '0.001' : '1'}
+            inputMode={decimal ? 'decimal' : 'numeric'}
+            aria-label="Quantity"
             onChange={e => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={e => e.key === 'Enter' && commit()}
@@ -714,12 +920,12 @@ CartQtyInput.propTypes = {
     maxStock: PropTypes.number,
     onCommit: PropTypes.func.isRequired,
     toast: PropTypes.func.isRequired,
+    decimal: PropTypes.bool,
 };
 
 // ── Cart Panel ────────────────────────────────────────────────────────────────
 const CartPanel = ({
-    cart, discountType, discountValue, subtotal, totalGst,
-    discountAmount, finalTotal,
+    cart, discountType, discountValue, totals, interState, noGst,
     onDiscountTypeChange, onDiscountValueChange,
     onUpdateQty, onUpdatePrice, onRemove, onClear, onCheckout, toast
 }) => (
@@ -745,6 +951,7 @@ const CartPanel = ({
                     <div className="flex justify-between items-start gap-2">
                         <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium text-slate-800 truncate">{item.name}</p>
+                            {item.serialNo && <p className="text-[11px] text-slate-500 font-mono">S/N {item.serialNo}</p>}
                             <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
                                 {item.isVariablePrice ? (
                                     <div className="flex items-center gap-1">
@@ -781,7 +988,9 @@ const CartPanel = ({
                                 maxStock={item.maxStock}
                                 onCommit={(n) => onUpdateQty(item.id, n)}
                                 toast={toast}
+                                decimal={isDecimalUnit(item.unit)}
                             />
+                            {item.unit && item.unit !== 'pcs' && <span className="text-[11px] text-slate-500">{item.unit}</span>}
                             <button
                                 onClick={() => {
                                     if (item.maxStock !== undefined && item.quantity >= item.maxStock) {
@@ -807,20 +1016,13 @@ const CartPanel = ({
 
         <div className="p-4 border-t border-slate-100 space-y-3 flex-shrink-0 bg-white">
             <div className="space-y-1.5 text-sm">
-                <div className="flex justify-between text-slate-500">
-                    <span>Subtotal</span>
-                    <span>₹{subtotal.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                    <span>GST</span>
-                    <span>₹{totalGst.toFixed(2)}</span>
-                </div>
                 <div className="flex items-center gap-2 py-1">
                     <Select
                         value={discountType}
                         onChange={e => onDiscountTypeChange(e.target.value)}
                         className="h-8 text-xs px-2 flex-shrink-0"
                         style={{ minWidth: '72px', width: 'auto' }}
+                        aria-label="Discount type"
                     >
                         <option value="percent">Disc %</option>
                         <option value="amount">Disc ₹</option>
@@ -832,23 +1034,41 @@ const CartPanel = ({
                         onChange={e => onDiscountValueChange(e.target.value)}
                         placeholder="0"
                         min="0"
+                        aria-label="Discount"
                     />
                 </div>
-                {discountAmount > 0 && (
+                {Number.parseFloat(discountValue) > 0 && discountType === 'percent' && Number.parseFloat(discountValue) > 100 && (
+                    <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">Discount can’t be more than 100%. Capped at 100%.</p>
+                )}
+                {discountType === 'amount' && Number.parseFloat(discountValue) > totals.preDiscountTotal && cart.length > 0 && (
+                    <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">Discount is more than the bill. Capped at ₹{totals.preDiscountTotal.toFixed(2)}.</p>
+                )}
+                {totals.discountAmount > 0 && (
                     <div className="flex justify-between text-emerald-600 font-medium">
                         <span>Discount</span>
-                        <span>−₹{discountAmount.toFixed(2)}</span>
+                        <span>−₹{totals.discountAmount.toFixed(2)}</span>
                     </div>
                 )}
-                {discountAmount > 0 && discountAmount > (subtotal + totalGst) && (
-                    <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
-                        Discount exceeds total — capped at ₹{(subtotal + totalGst).toFixed(2)}
-                    </p>
+                <div className="flex justify-between text-slate-500">
+                    <span>{noGst ? 'Subtotal' : 'Taxable value'}</span>
+                    <span>₹{totals.taxableValue.toFixed(2)}</span>
+                </div>
+                {!noGst && (
+                    <div className="flex justify-between text-slate-500">
+                        <span>{interState ? 'IGST' : 'GST (CGST + SGST)'}</span>
+                        <span>₹{totals.totalTax.toFixed(2)}</span>
+                    </div>
+                )}
+                {totals.roundOff !== 0 && (
+                    <div className="flex justify-between text-slate-400 text-xs">
+                        <span>Round off</span>
+                        <span>{totals.roundOff > 0 ? '+' : '−'}₹{Math.abs(totals.roundOff).toFixed(2)}</span>
+                    </div>
                 )}
             </div>
             <div className="flex justify-between items-center pt-2 border-t border-slate-100">
                 <span className="text-sm text-slate-500">Total</span>
-                <span className="text-2xl font-bold text-indigo-700">₹{finalTotal.toFixed(2)}</span>
+                <span className="text-2xl font-bold text-indigo-700">₹{totals.grandTotal.toFixed(2)}</span>
             </div>
             <Button
                 onClick={onCheckout}
@@ -866,10 +1086,9 @@ CartPanel.propTypes = {
     cart: PropTypes.array.isRequired,
     discountType: PropTypes.string.isRequired,
     discountValue: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
-    subtotal: PropTypes.number.isRequired,
-    totalGst: PropTypes.number.isRequired,
-    discountAmount: PropTypes.number.isRequired,
-    finalTotal: PropTypes.number.isRequired,
+    totals: PropTypes.object.isRequired,
+    interState: PropTypes.bool,
+    noGst: PropTypes.bool,
     onDiscountTypeChange: PropTypes.func.isRequired,
     onDiscountValueChange: PropTypes.func.isRequired,
     onUpdateQty: PropTypes.func.isRequired,
@@ -878,210 +1097,6 @@ CartPanel.propTypes = {
     onClear: PropTypes.func.isRequired,
     onCheckout: PropTypes.func.isRequired,
     toast: PropTypes.func.isRequired,
-};
-
-// ── A4 Invoice (print-only) ───────────────────────────────────────────────────
-export const ThermalReceipt = ({ data, settings }) => {
-    const payLabel = { cash: 'Cash', upi: 'UPI', card: 'Card' }[data.paymentMethod] || 'Cash';
-
-    // Per-item tax breakdown
-    const itemRows = data.items.map(item => {
-        const taxableAmt = item.price * item.quantity;
-        const gstRate = Number.parseFloat(item.gstRate) || 0;
-        const cgstRate = gstRate / 2;
-        const sgstRate = gstRate / 2;
-        const cgstAmt = taxableAmt * cgstRate / 100;
-        const sgstAmt = taxableAmt * sgstRate / 100;
-        const lineTotal = taxableAmt + cgstAmt + sgstAmt;
-        const baseName = item.name.split('(')[0].trim();
-        const variantPart = item.name.includes('(') ? item.name.split('(')[1]?.replace(')', '') : null;
-        return { ...item, baseName, variantPart, taxableAmt, gstRate, cgstRate, sgstRate, cgstAmt, sgstAmt, lineTotal };
-    });
-
-    const totalCgst = data.totals.totalGst / 2;
-    const totalSgst = data.totals.totalGst / 2;
-
-    const S = {
-        page: { fontFamily: 'Arial, Helvetica, sans-serif', fontSize: '12px', color: '#111', lineHeight: '1.4', padding: '0' },
-        header: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '16px', paddingBottom: '16px', borderBottom: '2px solid #1e1e2e' },
-        logoWrap: { display: 'flex', alignItems: 'center', gap: '14px' },
-        storeName: { fontSize: '20px', fontWeight: '800', letterSpacing: '-0.3px', color: '#1e1e2e', margin: '0 0 2px' },
-        storeSub: { fontSize: '11px', color: '#555', margin: '1px 0' },
-        invoiceLabel: { textAlign: 'right' },
-        invoiceTitle: { fontSize: '22px', fontWeight: '800', color: '#4f46e5', letterSpacing: '1px', margin: '0 0 6px' },
-        invoiceMeta: { fontSize: '11px', color: '#444', margin: '2px 0' },
-        sectionDivider: { border: 'none', borderTop: '1px solid #e2e8f0', margin: '12px 0' },
-        table: { width: '100%', borderCollapse: 'collapse', fontSize: '11px', marginBottom: '12px' },
-        th: { background: '#1e1e2e', color: '#fff', padding: '6px 8px', textAlign: 'left', fontWeight: '700', fontSize: '10px', letterSpacing: '0.4px', textTransform: 'uppercase' },
-        thRight: { background: '#1e1e2e', color: '#fff', padding: '6px 8px', textAlign: 'right', fontWeight: '700', fontSize: '10px', letterSpacing: '0.4px', textTransform: 'uppercase' },
-        td: { padding: '6px 8px', verticalAlign: 'top', borderBottom: '1px solid #f1f5f9' },
-        tdRight: { padding: '6px 8px', verticalAlign: 'top', borderBottom: '1px solid #f1f5f9', textAlign: 'right' },
-        tdCenter: { padding: '6px 8px', verticalAlign: 'top', borderBottom: '1px solid #f1f5f9', textAlign: 'center' },
-        summaryRow: { display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '3px 0', color: '#444' },
-        summaryLabel: { color: '#666' },
-        totalBox: { background: '#1e1e2e', color: '#fff', borderRadius: '6px', padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' },
-        totalLabel: { fontSize: '14px', fontWeight: '700', letterSpacing: '0.5px' },
-        totalValue: { fontSize: '20px', fontWeight: '800' },
-        payBox: { border: '1px solid #e2e8f0', borderRadius: '6px', padding: '10px 14px', marginTop: '12px', fontSize: '11px', background: '#f8fafc' },
-        footer: { marginTop: '20px', paddingTop: '12px', borderTop: '1px solid #e2e8f0', textAlign: 'center', fontSize: '11px', color: '#666' },
-        generated: { fontSize: '10px', color: '#999', textAlign: 'right', marginBottom: '12px' },
-    };
-
-    return (
-        <div style={S.page}>
-            {/* ── Header ── */}
-            <div style={S.header}>
-                <div style={S.logoWrap}>
-                    {settings.logo && (
-                        <img src={settings.logo} alt="Logo" style={{ height: '64px', width: '64px', objectFit: 'contain', borderRadius: '6px' }} />
-                    )}
-                    <div>
-                        <p style={S.storeName}>{settings.storeName || 'My Store'}</p>
-                        {settings.address && <p style={S.storeSub}>{settings.address}</p>}
-                        {(settings.phone || settings.email) && (
-                            <p style={S.storeSub}>
-                                {settings.phone && `Tel: ${settings.phone}`}
-                                {settings.phone && settings.email && '  |  '}
-                                {settings.email}
-                            </p>
-                        )}
-                        {settings.gstin && <p style={{ ...S.storeSub, fontWeight: '600', marginTop: '4px' }}>GSTIN: {settings.gstin}</p>}
-                    </div>
-                </div>
-                <div style={S.invoiceLabel}>
-                    <p style={S.invoiceTitle}>TAX INVOICE</p>
-                    <p style={S.invoiceMeta}><b>Invoice #:</b> {data.id}</p>
-                </div>
-            </div>
-
-            {/* ── Items Table ── */}
-            <table style={S.table}>
-                <thead>
-                    <tr>
-                        <th style={{ ...S.th, width: '4%' }}>#</th>
-                        <th style={{ ...S.th, width: '30%' }}>Description</th>
-                        <th style={{ ...S.th, width: '10%' }}>HSN</th>
-                        <th style={{ ...S.thRight, width: '6%' }}>Qty</th>
-                        <th style={{ ...S.thRight, width: '11%' }}>Unit Price</th>
-                        <th style={{ ...S.thRight, width: '11%' }}>Taxable Amt</th>
-                        <th style={{ ...S.thRight, width: '9%' }}>CGST</th>
-                        <th style={{ ...S.thRight, width: '9%' }}>SGST</th>
-                        <th style={{ ...S.thRight, width: '10%' }}>Total</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {itemRows.map((item, i) => (
-                        <tr key={`${item.id}-${i}`} style={{ background: i % 2 === 0 ? '#fff' : '#f8fafc' }}>
-                            <td style={S.tdCenter}>{i + 1}</td>
-                            <td style={S.td}>
-                                <div style={{ fontWeight: '600' }}>{item.baseName}</div>
-                                {item.variantPart && <div style={{ fontSize: '10px', color: '#666' }}>{item.variantPart}</div>}
-                            </td>
-                            <td style={{ ...S.td, fontSize: '10px', color: '#555' }}>{item.hsnCode || '—'}</td>
-                            <td style={S.tdRight}>{item.quantity}</td>
-                            <td style={S.tdRight}>₹{Number(item.price).toFixed(2)}</td>
-                            <td style={S.tdRight}>₹{item.taxableAmt.toFixed(2)}</td>
-                            <td style={S.tdRight}>
-                                <div>₹{item.cgstAmt.toFixed(2)}</div>
-                                {item.cgstRate > 0 && <div style={{ fontSize: '9px', color: '#888' }}>{item.cgstRate}%</div>}
-                            </td>
-                            <td style={S.tdRight}>
-                                <div>₹{item.sgstAmt.toFixed(2)}</div>
-                                {item.sgstRate > 0 && <div style={{ fontSize: '9px', color: '#888' }}>{item.sgstRate}%</div>}
-                            </td>
-                            <td style={{ ...S.tdRight, fontWeight: '700' }}>₹{item.lineTotal.toFixed(2)}</td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
-
-            {/* ── Summary ── */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <div style={{ width: '280px' }}>
-                    <div style={S.summaryRow}>
-                        <span style={S.summaryLabel}>Subtotal (Taxable)</span>
-                        <span>₹{data.totals.subtotal.toFixed(2)}</span>
-                    </div>
-                    {data.totals.totalGst > 0 && (
-                        <>
-                            <div style={S.summaryRow}>
-                                <span style={S.summaryLabel}>CGST</span>
-                                <span>₹{totalCgst.toFixed(2)}</span>
-                            </div>
-                            <div style={S.summaryRow}>
-                                <span style={S.summaryLabel}>SGST</span>
-                                <span>₹{totalSgst.toFixed(2)}</span>
-                            </div>
-                        </>
-                    )}
-                    {data.totals.discountAmount > 0 && (
-                        <div style={{ ...S.summaryRow, color: '#16a34a' }}>
-                            <span>Discount</span>
-                            <span>−₹{data.totals.discountAmount.toFixed(2)}</span>
-                        </div>
-                    )}
-                    <div style={S.totalBox}>
-                        <span style={S.totalLabel}>GRAND TOTAL</span>
-                        <span style={S.totalValue}>₹{data.totals.finalTotal.toFixed(2)}</span>
-                    </div>
-                </div>
-            </div>
-
-            {/* ── Payment details ── */}
-            <div style={S.payBox}>
-                <span style={{ fontWeight: '600' }}>Payment Mode: {payLabel}</span>
-                {data.tenderedAmount != null && (
-                    <span style={{ marginLeft: '20px' }}>Cash Tendered: ₹{data.tenderedAmount.toFixed(2)}</span>
-                )}
-                {data.changeGiven != null && data.changeGiven > 0 && (
-                    <span style={{ marginLeft: '20px', color: '#16a34a', fontWeight: '600' }}>
-                        Change Returned: ₹{data.changeGiven.toFixed(2)}
-                    </span>
-                )}
-            </div>
-
-            {/* ── Generated info ── */}
-            <div style={{ fontSize: '10px', color: '#777', marginTop: '10px', paddingTop: '8px', borderTop: '1px dashed #e2e8f0' }}>
-                <div>Generated on: {data.date} {data.time}</div>
-                <div>Generated by: {settings.storeName || 'My Store'}</div>
-            </div>
-
-            {/* ── Footer ── */}
-            <div style={S.footer}>
-                <p style={{ fontWeight: '700', fontSize: '13px', marginBottom: '4px' }}>
-                    {settings.footerMessage || 'Thank you for your business!'}
-                </p>
-                <p style={{ color: '#aaa', fontSize: '10px' }}>Software by Xyberix</p>
-            </div>
-        </div>
-    );
-};
-
-ThermalReceipt.propTypes = {
-    data: PropTypes.shape({
-        id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-        date: PropTypes.string,
-        time: PropTypes.string,
-        items: PropTypes.array.isRequired,
-        totals: PropTypes.shape({
-            subtotal: PropTypes.number,
-            totalGst: PropTypes.number,
-            discountAmount: PropTypes.number,
-            finalTotal: PropTypes.number,
-        }).isRequired,
-        paymentMethod: PropTypes.string,
-        tenderedAmount: PropTypes.number,
-        changeGiven: PropTypes.number,
-    }).isRequired,
-    settings: PropTypes.shape({
-        storeName: PropTypes.string,
-        address: PropTypes.string,
-        phone: PropTypes.string,
-        email: PropTypes.string,
-        gstin: PropTypes.string,
-        logo: PropTypes.string,
-        footerMessage: PropTypes.string,
-    }).isRequired,
 };
 
 export default POS;

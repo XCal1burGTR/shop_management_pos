@@ -3,10 +3,14 @@ import { useAuth } from '../context/AuthContext';
 import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { Eye, EyeOff, LogIn } from 'lucide-react';
-import XyberixLogo from '../assets/xyberixcorelogo.png';
+import { useShop } from '../context/ShopContext';
+import { BRAND } from '../brand';
+import { BrandMark } from '../components/BrandMark';
 
 const Login = () => {
     const { login } = useAuth();
+    const { settings } = useShop();
+    const shopName = settings?.storeName?.trim() || BRAND.productName;
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [showPass, setShowPass] = useState(false);
@@ -29,12 +33,8 @@ const Login = () => {
 
                 {/* Brand */}
                 <div className="text-center mb-8">
-                    <img
-                        src={XyberixLogo}
-                        alt="Xyberix Core"
-                        className="h-28 w-28 mx-auto mb-2 object-cover rounded-2xl"
-                    />
-                    <h1 className="text-2xl font-bold text-white">Xyberix Core</h1>
+                    <BrandMark logo={settings?.logo} name={shopName} className="h-24 w-24 mx-auto mb-3 rounded-2xl text-4xl" />
+                    <h1 className="text-2xl font-bold text-white break-words">{shopName}</h1>
                     <p className="text-slate-400 text-sm mt-1">Sign in to continue</p>
                 </div>
 
@@ -112,7 +112,7 @@ const Login = () => {
                 </div>
 
                 <p className="text-center text-xs text-slate-600 mt-6">
-                    Xyberix Core &mdash; Internal use only
+                    {BRAND.productName}{BRAND.vendorName ? ` by ${BRAND.vendorName}` : ''}
                 </p>
             </div>
         </div>

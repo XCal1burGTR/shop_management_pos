@@ -1,10 +1,12 @@
-import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import PropTypes from 'prop-types';
 import { X, CheckCircle2, AlertCircle, Info, AlertTriangle } from 'lucide-react';
 import { cn } from '../utils/cn';
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook/helper kept beside its provider
 export const ToastContext = createContext();
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook/helper kept beside its provider
 export const useToast = () => {
     const ctx = useContext(ToastContext);
     if (!ctx) throw new Error('useToast must be used within a ToastProvider');
@@ -49,8 +51,8 @@ export const ToastProvider = ({ children }) => {
         <ToastContext.Provider value={contextValue}>
             {children}
 
-            {/* Toast container — bottom-right, stacked */}
-            <div className="fixed bottom-5 right-5 z-[9999] flex flex-col gap-2 pointer-events-none w-80">
+            {/* Toast container: top-right under the header, so it never covers Checkout or the cart button */}
+            <div className="fixed top-[4.5rem] right-3 left-3 sm:left-auto sm:right-5 z-[9999] flex flex-col gap-2 pointer-events-none sm:w-80" role="status" aria-live="polite">
                 {toasts.map(t => {
                     const style = toastStyles[t.type] || toastStyles.info;
                     return (

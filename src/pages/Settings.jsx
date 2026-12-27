@@ -5,12 +5,20 @@ import { Input } from '../components/ui/Input';
 import { Modal, ModalBody, ModalFooter } from '../components/ui/Modal';
 import {
     Save, Upload, Building, Phone, Mail, FileText,
-    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User
+    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User, KeyRound, Printer, DatabaseBackup, Store
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { cn } from '../utils/cn';
 import PropTypes from 'prop-types';
 import Cropper from 'react-easy-crop';
+import { gstinError } from '../lib/gst';
+import { LicencePanel } from '../components/licence/LicencePanel';
+import { PrinterSettings } from '../components/settings/PrinterSettings';
+import { BackupSettings } from '../components/settings/BackupSettings';
+import { ShopTypeSettings } from '../components/settings/ShopTypeSettings';
+import { GstSettings } from '../components/settings/GstSettings';
+import { validateTaxRates } from '../lib/tax';
+import { useAuth } from '../context/AuthContext';
 
 const getCroppedImg = async (imageSrc, pixelCrop) => {
     const image = new Image();
@@ -53,17 +61,24 @@ IconInput.propTypes = {
 
 const TABS = [
     { id: 'store',   label: 'Store',   icon: Building },
+    { id: 'shoptype', label: 'Shop type', icon: Store },
+    { id: 'gst',     label: 'GST',     icon: FileText },
     { id: 'receipt', label: 'Receipt', icon: Receipt  },
+    { id: 'printing', label: 'Printing', icon: Printer },
     { id: 'owner',   label: 'Owner',   icon: User     },
-    { id: 'danger',  label: 'Danger',  icon: AlertTriangle },
+    { id: 'backup',  label: 'Backup',  icon: DatabaseBackup },
+    { id: 'licence', label: 'Licence', icon: KeyRound },
+    { id: 'danger',  label: 'Danger',  icon: AlertTriangle, adminOnly: true },
 ];
 
-const Settings = () => {
-    const { settings, updateSettings, resetAllData } = useShop();
+const Settings = ({ initialTab = 'store' }) => {
+    const { settings, updateSettings, resetAllData, inventory } = useShop();
     const { toast } = useToast();
+    const { isAdmin } = useAuth();
+    const tabs = TABS.filter((t) => !t.adminOnly || isAdmin);
 
     const [formData, setFormData]   = useState(settings);
-    const [activeTab, setActiveTab] = useState('store');
+    const [activeTab, setActiveTab] = useState(initialTab);
     const [isSaving, setIsSaving]   = useState(false);
 
     const [imageSrc,          setImageSrc]          = useState(null);
@@ -72,10 +87,14 @@ const Settings = () => {
     const [croppedAreaPixels, setCroppedAreaPixels]  = useState(null);
     const [showCropper,       setShowCropper]        = useState(false);
     const [showResetConfirm,  setShowResetConfirm]   = useState(false);
+    const [taxErrors,         setTaxErrors]          = useState({});
 
     useEffect(() => { setFormData(settings); }, [settings]);
 
     const handleChange = (e) => setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
+    const setField = (name, value) => setFormData(prev => ({ ...prev, [name]: value }));
+
+    const gstinMsg = formData.gstin?.trim() ? gstinError(formData.gstin) : '';
 
     const handleFileChange = (e) => {
         if (e.target.files?.length > 0) {
@@ -107,32 +126,55 @@ const Settings = () => {
 
     const handleSubmit = (e) => {
         e?.preventDefault?.();
+        if (!formData.storeName?.trim()) {
+            setActiveTab('store');
+            toast({ title: 'Store name is required', description: 'It prints at the top of every bill.', type: 'error' });
+            return;
+        }
+        if (gstinMsg) {
+            setActiveTab('store');
+            toast({ title: 'Check the GSTIN', description: gstinMsg, type: 'error' });
+            return;
+        }
+        const rates = Array.isArray(formData.taxRates) ? formData.taxRates : [];
+        const rateCheck = formData.gstEnabled && formData.gstScheme !== 'composition' ? validateTaxRates(rates) : {};
+        setTaxErrors(rateCheck);
+        if (rateCheck.rows) {
+            setActiveTab('gst');
+            toast({ title: 'Check the GST rates', description: 'Fix the rows marked in red, then save again.', type: 'error' });
+            return;
+        }
+        const toSave = { ...formData, taxRates: rates.map((r) => ({ id: r.id, name: String(r.name).trim(), rate: Number(r.rate) })) };
         setIsSaving(true);
-        updateSettings(formData);
+        updateSettings(toSave);
         setTimeout(() => {
             setIsSaving(false);
             toast({ title: 'Settings saved', description: 'Store details updated.', type: 'success' });
         }, 600);
     };
 
-    const handleReset = () => {
-        resetAllData();
+    const handleReset = async () => {
+        if (!isAdmin) return;
+        const ok = await resetAllData();
         setShowResetConfirm(false);
-        toast({ title: 'All data wiped', description: 'Inventory, orders and stock logs cleared.', type: 'info' });
+        if (ok) toast({ title: 'All data wiped', description: 'Products, bills, stock entries and credits cleared. A backup was saved first (Settings > Backup).', type: 'info' });
+        else toast({ title: 'Nothing was wiped', description: 'The safety backup couldn’t be made, so your data was left as it was.', type: 'error' });
     };
 
     return (
         <form onSubmit={handleSubmit} className="flex flex-col gap-4 h-[calc(100vh-8rem)]">
 
             {/* ── Tab bar ── */}
-            <div className="flex gap-1 bg-slate-100 rounded-xl p-1 flex-shrink-0">
-                {TABS.map(({ id, label, icon: Icon }) => (
+            <div className="flex gap-1 bg-slate-100 rounded-xl p-1 flex-shrink-0 overflow-x-auto custom-scrollbar" role="tablist" aria-label="Settings sections">
+                {tabs.map(({ id, label, icon: Icon }) => (
                     <button
                         key={id}
                         type="button"
+                        role="tab"
+                        aria-selected={activeTab === id}
                         onClick={() => setActiveTab(id)}
                         className={cn(
-                            'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-all',
+                            'flex-1 flex-none sm:flex-1 flex items-center justify-center gap-1.5 py-2 px-3 sm:px-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-all',
                             activeTab === id && id === 'danger' && 'bg-white text-rose-600 shadow-sm',
                             activeTab === id && id !== 'danger' && 'bg-white text-slate-900 shadow-sm',
                             activeTab !== id && id === 'danger' && 'text-rose-400 hover:text-rose-600',
@@ -146,13 +188,13 @@ const Settings = () => {
             </div>
 
             {/* ── Tab content ── */}
-            <div className="flex-1 bg-white border border-slate-200 rounded-xl p-5 min-h-0 overflow-y-auto custom-scrollbar">
+            <div className="flex-1 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 min-h-0 overflow-y-auto custom-scrollbar">
 
                 {/* Store tab */}
                 {activeTab === 'store' && (
-                    <div className="flex gap-5 items-stretch">
-                        {/* Logo — stretches to match all 4 field rows */}
-                        <div className="flex-shrink-0 w-64 flex flex-col gap-2.5">
+                    <div className="flex flex-col md:flex-row gap-5 md:items-stretch">
+                        {/* Logo — stretches to match all 4 field rows; a short strip on narrow screens */}
+                        <div className="flex-shrink-0 w-full md:w-64 h-40 md:h-auto flex flex-col gap-2.5">
                             {formData.logo ? (
                                 <img src={formData.logo} alt="Logo"
                                     className="flex-1 w-full object-cover rounded-xl shadow border-2 border-white ring-1 ring-slate-200 min-h-0" />
@@ -171,13 +213,15 @@ const Settings = () => {
                         </div>
 
                         {/* Fields */}
-                        <div className="flex-1 grid grid-cols-2 gap-3 min-w-0 content-start">
-                            <FormField label="Store Name" required className="col-span-2">
+                        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0 content-start">
+                            <FormField label="Store Name" required className="sm:col-span-2">
                                 <Input name="storeName" value={formData.storeName || ''} onChange={handleChange}
-                                    placeholder="e.g. Aman Communication" required />
+                                    placeholder="e.g. Sharma General Store" required />
                             </FormField>
                             <FormField label="GSTIN">
-                                <IconInput icon={FileText} name="gstin" value={formData.gstin || ''} onChange={handleChange} placeholder="22AAAAA0000A1Z5" />
+                                <IconInput icon={FileText} name="gstin" value={formData.gstin || ''} maxLength={15}
+                                    onChange={e => setField('gstin', e.target.value.toUpperCase().replaceAll(' ', ''))} placeholder="21ABCDE1234F1Z5" />
+                                {gstinMsg && <p className="text-[11px] text-rose-600">{gstinMsg}</p>}
                             </FormField>
                             <FormField label="PAN">
                                 <IconInput icon={FileText} name="pan" value={formData.pan || ''} onChange={handleChange} placeholder="AAAAA0000A" />
@@ -188,11 +232,19 @@ const Settings = () => {
                             <FormField label="Email">
                                 <IconInput icon={Mail} name="email" value={formData.email || ''} onChange={handleChange} placeholder="shop@example.com" />
                             </FormField>
-                            <FormField label="Address" className="col-span-2">
+                            <FormField label="Address" className="sm:col-span-2">
                                 <Input name="address" value={formData.address || ''} onChange={handleChange} placeholder="Shop No, Market, City..." />
                             </FormField>
                         </div>
                     </div>
+                )}
+
+                {/* Shop type tab */}
+                {activeTab === 'shoptype' && <ShopTypeSettings formData={formData} setField={setField} />}
+
+                {/* GST tab */}
+                {activeTab === 'gst' && (
+                    <GstSettings formData={formData} setField={setField} savedSettings={settings} inventory={inventory} errors={taxErrors} />
                 )}
 
                 {/* Receipt tab */}
@@ -203,6 +255,10 @@ const Settings = () => {
                             <Input name="footerMessage" value={formData.footerMessage || ''} onChange={handleChange}
                                 placeholder="e.g. Thank you for shopping with us!" />
                         </FormField>
+                        <FormField label="Small print under the footer">
+                            <Input name="softwareCredit" value={formData.softwareCredit ?? ''} onChange={handleChange}
+                                placeholder="Leave empty to print nothing" />
+                        </FormField>
                     </div>
                 )}
 
@@ -210,7 +266,7 @@ const Settings = () => {
                 {activeTab === 'owner' && (
                     <div className="max-w-xl">
                         <p className="text-xs text-slate-500 mb-4">Owner contact details (for internal reference).</p>
-                        <div className="grid grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <FormField label="Name">
                                 <Input name="ownerName" value={formData.ownerName || ''} onChange={handleChange} placeholder="Full name" />
                             </FormField>
@@ -224,8 +280,17 @@ const Settings = () => {
                     </div>
                 )}
 
+                {/* Printing tab */}
+                {activeTab === 'printing' && <PrinterSettings formData={formData} setField={setField} />}
+
+                {/* Backup tab */}
+                {activeTab === 'backup' && <BackupSettings />}
+
+                {/* Licence tab */}
+                {activeTab === 'licence' && <LicencePanel />}
+
                 {/* Danger tab */}
-                {activeTab === 'danger' && (
+                {activeTab === 'danger' && isAdmin && (
                     <div className="max-w-lg">
                         <div className="flex items-start gap-4 p-4 bg-rose-50/60 border border-rose-200 rounded-xl">
                             <div className="h-10 w-10 rounded-full bg-rose-100 flex items-center justify-center flex-shrink-0 mt-0.5">
@@ -234,8 +299,8 @@ const Settings = () => {
                             <div className="flex-1">
                                 <p className="text-sm font-semibold text-slate-800">Wipe All Data</p>
                                 <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                                    Permanently deletes all products, stock entries, orders and purchase logs.
-                                    Settings and logo are preserved.
+                                    Deletes all products, stock entries, bills and credit records.
+                                    Settings and logo are kept. A backup is saved first, so it can be undone from Settings &gt; Backup.
                                 </p>
                                 <Button type="button" variant="danger-outline" size="sm" className="mt-3"
                                     onClick={() => setShowResetConfirm(true)}>
@@ -248,14 +313,14 @@ const Settings = () => {
             </div>
 
             {/* ── Save button (hidden on danger tab) ── */}
-            {activeTab !== 'danger' && (
+            {!['danger', 'licence', 'backup'].includes(activeTab) && (
                 <div className="flex items-center gap-3 flex-shrink-0">
-                    <Button type="submit" size="sm" disabled={isSaving} variant={isSaving ? 'outline' : 'primary'}>
+                    <Button type="submit" size="sm" disabled={isSaving} variant={isSaving ? 'outline' : 'primary'} className="whitespace-nowrap">
                         {isSaving
                             ? <><div className="w-3.5 h-3.5 border-2 border-current/30 border-t-current rounded-full animate-spin" /> Saving...</>
                             : <><Save className="h-3.5 w-3.5" /> Save Changes</>}
                     </Button>
-                    <span className="text-xs text-slate-400">Changes apply immediately across the app.</span>
+                    <span className="hidden sm:inline text-xs text-slate-400">Changes apply immediately across the app.</span>
                 </div>
             )}
 
@@ -267,9 +332,9 @@ const Settings = () => {
                             <AlertTriangle className="h-5 w-5 text-rose-600" />
                         </div>
                         <div className="space-y-2">
-                            <p className="text-sm font-semibold text-slate-900">This cannot be undone.</p>
+                            <p className="text-sm font-semibold text-slate-900">Everything except settings will be cleared.</p>
                             <p className="text-sm text-slate-600 leading-relaxed">
-                                All <strong>products</strong>, <strong>stock entries</strong>, <strong>orders</strong>, and <strong>purchase logs</strong> will be permanently deleted.
+                                All <strong>products</strong>, <strong>stock entries</strong>, <strong>bills</strong> and <strong>credit records</strong> will be deleted. A backup is saved first; restore it from Settings &gt; Backup if you change your mind.
                             </p>
                             <p className="text-xs text-slate-400 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
                                 Store name, GSTIN, logo and other settings will be preserved.
@@ -308,5 +373,7 @@ const Settings = () => {
         </form>
     );
 };
+
+Settings.propTypes = { initialTab: PropTypes.string };
 
 export default Settings;

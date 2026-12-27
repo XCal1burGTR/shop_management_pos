@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Layout from './components/Layout';
 import { ShopProvider, useShop } from './context/ShopContext';
-import { ToastProvider } from './context/ToastContext';
+import { ToastProvider, useToast } from './context/ToastContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Login from './pages/Login';
 import Pos from './pages/POS';
@@ -19,6 +19,16 @@ import {
     Banknote, Smartphone, CreditCard
 } from 'lucide-react';
 import { cn } from './utils/cn';
+import { LicenceProvider } from './context/LicenceContext';
+import { LicenceBanner } from './components/licence/LicencePanel';
+import { ForcePasswordChange } from './components/auth/ForcePasswordChange';
+import SetupWizard from './pages/SetupWizard';
+import Customers from './pages/Customers';
+import Purchases from './pages/Purchases';
+import Pharmacy from './pages/Pharmacy';
+import { summariseSales } from './lib/profit';
+import { expiryRows } from './lib/stock';
+import { on, send, invoke } from './lib/ipc';
 import PropTypes from 'prop-types';
 
 // ── Stat card ────────────────────────────────────────────────────────────────
@@ -82,16 +92,8 @@ function calcStats(orders, periodKey) {
     const start = getPeriodStart(periodKey);
     const completed = (Array.isArray(orders) ? orders : []).filter(o => o.status === 'completed');
     const inPeriod = completed.filter(o => o.date && new Date(o.date) >= start);
-    const revenue = inPeriod.reduce((s, o) => s + (o.finalTotal || 0), 0);
-    const cost = inPeriod.reduce((s, o) => {
-        return s + (o.items || []).reduce((si, item) => {
-            if (item.costAtSale != null) return si + item.costAtSale * item.quantity;
-            return si;
-        }, 0);
-    }, 0);
-    const hasCost = inPeriod.some(o => (o.items || []).some(i => i.costAtSale != null));
-    const profit = hasCost ? revenue - cost : null;
-    const margin = (profit != null && revenue > 0) ? (profit / revenue) * 100 : null;
+    // Profit and margin exclude the GST collected (see src/lib/profit.js)
+    const { revenue, cost, hasCost, profit, margin } = summariseSales(inPeriod);
     return { revenue, profit, margin, invested: hasCost ? cost : null, orders: inPeriod.length, hasCost };
 }
 
@@ -188,7 +190,9 @@ function getAdminProfitSub(hasCost, margin) {
 
 // ── Dashboard ────────────────────────────────────────────────────────────────
 function Dashboard({ onNavigate }) {
-    const { inventory, orders, credits } = useShop();
+    const { inventory, orders, credits, features } = useShop();
+    const expiring = useMemo(() => (features.batchExpiry ? expiryRows(inventory, 3) : []), [inventory, features.batchExpiry]);
+    const expiredCount = expiring.filter(r => r.expired).length;
     const [period, setPeriod] = useState('today');
 
     const stats = useMemo(() => calcStats(orders, period), [orders, period]);
@@ -208,6 +212,14 @@ function Dashboard({ onNavigate }) {
 
     return (
         <div className="space-y-5">
+            {expiring.length > 0 && (
+                <button type="button" onClick={() => onNavigate('pharmacy')}
+                    className={cn('w-full text-left flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl border text-sm',
+                        expiredCount ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-800')}>
+                    <span>{expiredCount ? `${expiredCount} batch${expiredCount > 1 ? 'es have' : ' has'} expired and can’t be sold.` : ''} {expiring.length - expiredCount > 0 ? `${expiring.length - expiredCount} batch${expiring.length - expiredCount > 1 ? 'es expire' : ' expires'} within 3 months.` : ''}</span>
+                    <span className="font-semibold underline underline-offset-2">See expiry list</span>
+                </button>
+            )}
 
             {/* Quick Actions row + Period selector */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-3">
@@ -617,14 +629,23 @@ AdminDashboard.propTypes = {
 
 // ── App Shell ────────────────────────────────────────────────────────────────
 function AppContent() {
-    const [activePage, setActivePage] = useState('dashboard');
+    const [activePage, setActivePageRaw] = useState('dashboard');
+    const [settingsTab, setSettingsTab] = useState(null);
     const { isAdmin } = useAuth();
+    const { features } = useShop();
+    // 'settings:licence' opens Settings on a given tab.
+    const setActivePage = (page) => {
+        const [p, tab] = String(page).split(':');
+        setSettingsTab(tab || null);
+        setActivePageRaw(p);
+    };
 
     const renderPage = () => {
         // Admin can only access dashboard, settings, users
         if (isAdmin) {
             switch (activePage) {
                 case 'users': return <UserManagement />;
+                case 'settings': return <Settings key={settingsTab || 'store'} initialTab={settingsTab || undefined} />;
                 default:      return <AdminDashboard onNavigate={setActivePage} />;
             }
         }
@@ -635,13 +656,16 @@ function AppContent() {
             case 'orders':    return <Orders />;
             case 'products':  return <Products />;
             case 'credit':    return <Credit />;
-            case 'settings':  return <Settings />;
+            case 'customers': return features.customers ? <Customers /> : <Dashboard onNavigate={setActivePage} />;
+            case 'purchases': return features.purchases ? <Purchases /> : <Dashboard onNavigate={setActivePage} />;
+            case 'pharmacy':  return (features.batchExpiry || features.scheduleH) ? <Pharmacy /> : <Dashboard onNavigate={setActivePage} />;
+            case 'settings':  return <Settings key={settingsTab || 'store'} initialTab={settingsTab || undefined} />;
             default:          return <Dashboard onNavigate={setActivePage} />;
         }
     };
 
     return (
-        <Layout activePage={activePage} onNavigate={setActivePage}>
+        <Layout activePage={activePage} onNavigate={setActivePage} banner={<LicenceBanner onOpen={() => setActivePage('settings:licence')} />}>
             {renderPage()}
         </Layout>
     );
@@ -649,8 +673,30 @@ function AppContent() {
 
 function AppRoot() {
     const { currentUser } = useAuth();
+    const { isLoading, needsSetup } = useShop();
+    if (isLoading) {
+        return (
+            <div className="min-h-screen flex items-center justify-center bg-slate-50" aria-busy="true">
+                <div className="flex flex-col items-center gap-3 text-slate-500">
+                    <div className="h-8 w-8 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+                    <p className="text-sm">Opening your shop…</p>
+                </div>
+            </div>
+        );
+    }
+    if (needsSetup) return <SetupWizard />;
     if (!currentUser) return <Login />;
+    if (currentUser.mustChangePassword) return <ForcePasswordChange />;
     return <AppContent />;
+}
+
+/** Tells the user when a save to disk fails, instead of failing silently. */
+function DataErrorListener() {
+    const { toast } = useToast();
+    useEffect(() => on('data:save-error', ({ message }) => {
+        toast({ title: 'Couldn’t save your last change', description: `${message}. Check there’s free disk space, then try again.`, type: 'error' });
+    }), [toast]);
+    return null;
 }
 
 class ErrorBoundary extends React.Component {
@@ -661,6 +707,9 @@ class ErrorBoundary extends React.Component {
     static getDerivedStateFromError(error) {
         return { hasError: true, error };
     }
+    componentDidCatch(error, info) {
+        send('log:renderer-error', { message: error?.message, stack: error?.stack, componentStack: info?.componentStack });
+    }
     render() {
         if (this.state.hasError) {
             return (
@@ -669,13 +718,20 @@ class ErrorBoundary extends React.Component {
                         <div className="h-12 w-12 rounded-full bg-rose-100 flex items-center justify-center mx-auto">
                             <AlertTriangle className="h-6 w-6 text-rose-600" />
                         </div>
-                        <h2 className="text-lg font-bold text-slate-900">Something went wrong</h2>
-                        <p className="text-sm text-slate-500">{this.state.error?.message || 'An unexpected error occurred.'}</p>
+                        <h2 className="text-lg font-bold text-slate-900">Something went wrong on this screen</h2>
+                        <p className="text-sm text-slate-500">Your saved bills and products are safe. Reload to carry on. If it happens again, open the problem log and send it to support.</p>
+                        <p className="text-xs text-slate-400 break-words">{this.state.error?.message || 'Unexpected error'}</p>
                         <button
                             onClick={() => globalThis.location.reload()}
                             className="px-4 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700 transition-colors"
                         >
                             Reload App
+                        </button>
+                        <button
+                            onClick={() => invoke('log:open-folder')}
+                            className="block mx-auto text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                        >
+                            Open problem log
                         </button>
                     </div>
                 </div>
@@ -694,8 +750,11 @@ export default function App() {
         <ErrorBoundary>
             <ShopProvider>
                 <ToastProvider>
+                    <DataErrorListener />
                     <AuthProvider>
-                        <AppRoot />
+                        <LicenceProvider>
+                            <AppRoot />
+                        </LicenceProvider>
                     </AuthProvider>
                 </ToastProvider>
             </ShopProvider>

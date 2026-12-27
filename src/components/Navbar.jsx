@@ -26,6 +26,9 @@ const PAGE_META = {
     settings:  { title: 'Settings',        subtitle: 'Configure your store',               icon: Settings,        color: 'text-slate-600',  bg: 'bg-slate-100' },
     users:     { title: 'User Management', subtitle: 'Manage staff accounts',              icon: User,            color: 'text-rose-600',   bg: 'bg-rose-50' },
     credit:    { title: 'Credits',         subtitle: 'Track credit sales and collections', icon: Wallet,          color: 'text-amber-600',  bg: 'bg-amber-50' },
+    customers: { title: 'Customers',       subtitle: 'Regular customers and their bills',  icon: User,            color: 'text-sky-600',    bg: 'bg-sky-50' },
+    purchases: { title: 'Purchases',       subtitle: 'Supplier bills and stock in',        icon: Package,         color: 'text-emerald-600',bg: 'bg-emerald-50' },
+    pharmacy:  { title: 'Expiry & Schedule H', subtitle: 'Expiring batches and the drug register', icon: Clock,   color: 'text-rose-600',   bg: 'bg-rose-50' },
 };
 
 const FieldLabel = ({ children }) => (
@@ -280,7 +283,7 @@ const Navbar = ({ activePage, onMenuOpen, onNavigate, isMobile }) => {
                             )}
                             {stockAlertItems.length === 0 && (
                                 <div className="px-4 py-2 border-t border-slate-100 bg-slate-50/50">
-                                    <p className="text-[10px] text-slate-400 text-center">You're all caught up</p>
+                                    <p className="text-[10px] text-slate-400 text-center">You&apos;re all caught up</p>
                                 </div>
                             )}
                         </div>
@@ -588,22 +591,20 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
         }
     }, [isOpen]);
 
-    const handlePasswordSave = () => {
+    const handlePasswordSave = async () => {
         setPassErr('');
         if (!curPass)  return setPassErr('Enter your current password.');
         if (!newPass)  return setPassErr('Enter a new password.');
         if (newPass.length < 6) return setPassErr('New password must be at least 6 characters.');
         if (newPass !== confirmPass) return setPassErr('Passwords do not match.');
-        const result = isAdmin
-            ? changeAdminPassword(curPass, newPass)
-            : changeOwnPassword(curPass, newPass);
-        if (!result.success) return setPassErr(result.error);
         setIsSavingPass(true);
-        setTimeout(() => {
-            setIsSavingPass(false);
-            onClose();
-            toast({ title: 'Password updated', type: 'success' });
-        }, 400);
+        const result = isAdmin
+            ? await changeAdminPassword(curPass, newPass)
+            : await changeOwnPassword(curPass, newPass);
+        setIsSavingPass(false);
+        if (!result.success) return setPassErr(result.error);
+        onClose();
+        toast({ title: 'Password updated', type: 'success' });
     };
 
     return (
