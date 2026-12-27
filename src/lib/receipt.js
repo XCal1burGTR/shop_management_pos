@@ -8,7 +8,7 @@ const money = (n) => round2(Number(n) || 0);
 const splitName = (name = '') => {
     const base = name.split('(')[0].trim();
     const variant = name.includes('(') ? name.slice(name.indexOf('(') + 1).replace(/\).*$/, '') : null;
-    return { baseName: base || name, variantPart: variant };
+    return { baseName: base || name, variantPart: variant && variant !== 'Default' ? variant : null };
 };
 
 export const stateLabel = (code) => (code && INDIAN_STATES[code] ? `${INDIAN_STATES[code]} (${code})` : '');

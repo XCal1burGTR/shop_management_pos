@@ -6,10 +6,11 @@ import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { Modal, ModalBody, ModalFooter } from '../components/ui/Modal';
 import { EmptyState } from '../components/ui/EmptyState';
-import { Receipt, Calendar, Search, FileText, TrendingUp, XCircle, Banknote, CreditCard, Smartphone, Eye, Download, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Receipt, Calendar, Search, FileText, TrendingUp, XCircle, Banknote, CreditCard, Smartphone, Eye, Download, ChevronLeft, ChevronRight, Printer } from 'lucide-react';
 import PropTypes from 'prop-types';
 import { useToast } from '../context/ToastContext';
 import { Invoice } from '../components/receipt/Invoice';
+import { printRenderedReceipt } from '../lib/print';
 
 import ipcRenderer from '../lib/ipc';
 
@@ -96,12 +97,21 @@ const Orders = () => {
         const timer = setTimeout(async () => {
             setPdfGenerating(true);
             try {
-                const receiptEl = document.querySelector('.receipt-print-area');
-                const html = receiptEl ? receiptEl.innerHTML : '';
-                await ipcRenderer.invoke('download-pdf', {
-                    html,
-                    filename: `Invoice-${pdfPortalData.id}.pdf`,
-                });
+                if (pdfAction === 'print') {
+                    const res = await printRenderedReceipt(settings);
+                    if (!res.ok) toast({ title: 'Didn’t print', description: res.error, type: 'error' });
+                    else if (!res.cancelled) toast({ title: 'Sent to printer', type: 'success' });
+                } else {
+                    const receiptEl = document.querySelector('.receipt-print-area');
+                    const saved = await ipcRenderer.invoke('download-pdf', {
+                        html: receiptEl ? receiptEl.innerHTML : '',
+                        filename: `Invoice-${pdfPortalData.id}.pdf`,
+                        format: 'a4',
+                    });
+                    if (saved) toast({ title: 'PDF saved', type: 'success' });
+                }
+            } catch {
+                toast({ title: 'Something went wrong', description: 'Try again. If it keeps failing, restart the app.', type: 'error' });
             } finally {
                 setPdfPortalData(null);
                 setPdfAction(null);
@@ -109,7 +119,13 @@ const Orders = () => {
             }
         }, 300);
         return () => clearTimeout(timer);
-    }, [pdfPortalData, pdfAction]);
+    }, [pdfPortalData, pdfAction]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const handlePrint = () => {
+        if (!viewOrder || pdfGenerating) return;
+        setPdfPortalData(viewOrder);
+        setPdfAction('print');
+    };
 
     const handleDownloadPdf = () => {
         if (!viewOrder || pdfGenerating) return;
@@ -492,6 +508,10 @@ const Orders = () => {
                         </ModalBody>
                         <ModalFooter>
                             <Button variant="ghost" onClick={() => setViewOrder(null)}>Close</Button>
+                            <Button variant="outline" onClick={handlePrint} disabled={pdfGenerating} className="gap-2">
+                                <Printer className="h-4 w-4" />
+                                {pdfGenerating && pdfAction === 'print' ? 'Printing…' : 'Print'}
+                            </Button>
                             <Button variant="outline" onClick={handleDownloadPdf} disabled={pdfGenerating} className="gap-2">
                                 <Download className="h-4 w-4" />
                                 {pdfGenerating && pdfAction === 'download' ? 'Generating…' : 'Download PDF'}
@@ -504,7 +524,7 @@ const Orders = () => {
             {/* Receipt portal for PDF/print generation */}
             {pdfPortalData && createPortal(
                 <div className="receipt-print-area">
-                    <Invoice order={pdfPortalData} settings={settings} />
+                    <Invoice order={pdfPortalData} settings={settings} format={pdfAction === 'print' ? (settings.receiptFormat || 'a4') : 'a4'} />
                 </div>,
                 document.body
             )}

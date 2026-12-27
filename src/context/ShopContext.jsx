@@ -54,6 +54,12 @@ export const ShopProvider = ({ children }) => {
         stateCode: '',                   // shop's state, for place of supply
         pricesIncludeGst: false,         // true = MRP-style prices, tax inside
         roundOff: true,                  // round the grand total to the rupee
+        // Printing
+        receiptFormat: 'a4',             // 'a4' | '80mm' | '58mm'
+        printMode: 'dialog',             // 'silent' | 'dialog' | 'pdf'
+        printerName: '',                 // '' = Windows default printer
+        printCopies: 1,
+        autoPrint: true,                 // print as soon as a sale is saved
     });
 
     const [isLoading, setIsLoading] = useState(true);
@@ -409,7 +415,7 @@ export const ShopProvider = ({ children }) => {
 
                 const newAvgCost = calculateNewAvgCost(old.quantity || 0, old.avgCost || 0, qty, cost);
 
-                updatedVariants[vKey] = { ...old, quantity: (old.quantity || 0) + qty, avgCost: newAvgCost, price: sp, gstRate: gr, code: vCode, color: vColor, description: vDesc, minStockAlert: vMinStock };
+                updatedVariants[vKey] = { ...old, ...(row.extra || {}), quantity: (old.quantity || 0) + qty, avgCost: newAvgCost, price: sp, gstRate: gr, code: vCode, barcode: (row.barcode ?? old.barcode ?? '').trim(), color: vColor, description: vDesc, minStockAlert: vMinStock };
 
                 if (qty > 0) {
                     newLogs.push({ id: Date.now() + Math.random(), productName: name, note: row.name.trim(), quantity: qty, unitCost: cost, totalCost: qty * cost, date });
@@ -442,7 +448,7 @@ export const ShopProvider = ({ children }) => {
                 const cost = Number.parseFloat(row.unitCost) || 0;
                 const sp = Number.parseFloat(row.sellingPrice) || 0;
                 const gr = Number.parseFloat(row.gstRate) || 0;
-                productVariants[vKey] = { quantity: qty, avgCost: cost, price: sp, gstRate: gr, code: row.variantCode || '', color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
+                productVariants[vKey] = { ...(row.extra || {}), quantity: qty, avgCost: cost, price: sp, gstRate: gr, code: row.variantCode || '', barcode: (row.barcode || '').trim(), color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
                 totalQty += qty; totalVal += qty * cost;
                 if (i === 0) { firstPrice = sp; firstGst = gr; }
                 if (qty > 0) {
@@ -484,6 +490,7 @@ export const ShopProvider = ({ children }) => {
             const cost = Number.parseFloat(row.unitCost) || 0;
             const sp = Number.parseFloat(row.sellingPrice) || 0;
             const gr = Number.parseFloat(row.gstRate) || 0;
+            const existingVariant = row.isNew ? undefined : item.variants?.[row.name];
 
             let oldQty = 0, oldAvgCost = 0;
             if (!row.isNew) {
@@ -499,7 +506,7 @@ export const ShopProvider = ({ children }) => {
 
             const newAvgCost = calculateNewAvgCost(oldQty, oldAvgCost, qty, cost);
 
-            newVariants[vKey] = { quantity: oldQty + qty, avgCost: newAvgCost, price: sp, gstRate: gr, code: row.variantCode || '', color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
+            newVariants[vKey] = { ...(typeof existingVariant === 'object' ? existingVariant : {}), ...(row.extra || {}), quantity: oldQty + qty, avgCost: newAvgCost, price: sp, gstRate: gr, code: row.variantCode || '', barcode: (row.barcode || '').trim(), color: row.variantColor || '', description: row.variantDescription || '', minStockAlert: Number.parseInt(row.minStockAlert) || 5 };
 
             if (qty > 0) {
                 newLogs.push({ id: Date.now() + Math.random(), productName: name, note: vKey === 'Default' ? '' : vKey, quantity: qty, unitCost: cost, totalCost: qty * cost, date });

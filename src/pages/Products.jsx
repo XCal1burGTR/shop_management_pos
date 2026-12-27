@@ -10,6 +10,7 @@ import { ColorPicker } from '../components/ui/ColorPicker';
 import { Plus, Trash2, Edit, X, Package, CheckCircle2, Sparkles, Save, History, Search, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import PropTypes from 'prop-types';
 import { hsnError } from '../lib/gst';
+import { cn } from '../utils/cn';
 import { useToast } from '../context/ToastContext';
 
 // ── SKU auto-generation helpers ───────────────────────────────────────────────
@@ -18,6 +19,20 @@ const generateBaseCode = (name) => {
     if (words.length === 0) return '';
     if (words.length === 1) return words[0].toUpperCase();
     return words.map(w => w[0].toUpperCase()).join('');
+};
+
+/** Name of the product/variant that already uses this barcode, or '' if it's free. */
+const findBarcodeOwner = (products, barcode, productId, variantName) => {
+    const code = String(barcode || '').trim();
+    if (!code) return '';
+    for (const p of products) {
+        for (const [vName, v] of Object.entries(p.variants || {})) {
+            if (v?.barcode === code && !(p.id === productId && vName === variantName)) {
+                return vName === 'Default' ? p.name : `${p.name} (${vName})`;
+            }
+        }
+    }
+    return '';
 };
 
 const makeUniqueCode = (base, takenCodes) => {
@@ -428,8 +443,11 @@ const VariantAccordionRow = ({
     updateRow,
     removeRow,
     canRemove,
-    isEditMode = false
+    isEditMode = false,
+    productId = null,
 }) => {
+    const { inventory: allProducts } = useShop();
+    const barcodeTaken = findBarcodeOwner(allProducts, row.barcode, productId, row.name.trim() || 'Default');
     const margin = !isVariablePrice && row.sellingPrice ? (Number.parseFloat(row.sellingPrice) || 0) - (row.avgCost || 0) : null;
     const rowId = row.id;
 
@@ -500,15 +518,30 @@ const VariantAccordionRow = ({
                 </div>
             </div>
 
-            <div className="space-y-1">
-                <label htmlFor={`vdesc-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Variant Description</label>
-                <Input
-                    id={`vdesc-${rowId}`}
-                    placeholder="e.g. 128GB storage"
-                    value={row.variantDescription}
-                    onChange={e => updateRow(rowId, 'variantDescription', e.target.value)}
-                    className="h-8 text-xs"
-                />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <div className="space-y-1">
+                    <label htmlFor={`vbarcode-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Barcode</label>
+                    <Input
+                        id={`vbarcode-${rowId}`}
+                        placeholder="Scan or type"
+                        value={row.barcode || ''}
+                        onChange={e => updateRow(rowId, 'barcode', e.target.value.trim())}
+                        onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
+                        className={cn('h-8 text-xs font-mono', barcodeTaken && 'border-rose-300')}
+                        aria-invalid={Boolean(barcodeTaken)}
+                    />
+                    {barcodeTaken && <p className="text-[10px] text-rose-600">Already used by {barcodeTaken}.</p>}
+                </div>
+                <div className="space-y-1">
+                    <label htmlFor={`vdesc-${rowId}`} className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Variant Description</label>
+                    <Input
+                        id={`vdesc-${rowId}`}
+                        placeholder="e.g. 128GB storage"
+                        value={row.variantDescription}
+                        onChange={e => updateRow(rowId, 'variantDescription', e.target.value)}
+                        className="h-8 text-xs"
+                    />
+                </div>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5">
@@ -595,7 +628,8 @@ VariantAccordionRow.propTypes = {
     updateRow: PropTypes.func.isRequired,
     removeRow: PropTypes.func.isRequired,
     canRemove: PropTypes.bool.isRequired,
-    isEditMode: PropTypes.bool
+    isEditMode: PropTypes.bool,
+    productId: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
 };
 
 const EditProductModal = ({
@@ -661,6 +695,7 @@ const EditProductModal = ({
                                 removeRow={removeEditVariantRow}
                                 canRemove={editVariantRows.length > 1}
                                 isEditMode={true}
+                                productId={editingProduct.id}
                             />
                         ))}
                     </div>
@@ -805,6 +840,7 @@ const AddProductForm = ({
                                 updateRow={updateVariantRow}
                                 removeRow={removeVariantRow}
                                 canRemove={variantRows.length > 1}
+                                productId={matchedProduct?.id ?? null}
                             />
                         ))}
                     </div>
@@ -966,6 +1002,7 @@ const Products = () => {
                         id: i + 1,
                         name: vName === 'Default' ? '' : vName,
                         variantCode: vObj.code || '',
+                        barcode: vObj.barcode || '',
                         variantColor: vObj.color || '',
                         variantDescription: vObj.description || '',
                         quantity: '',
@@ -993,6 +1030,8 @@ const Products = () => {
         const name = productName.trim();
         if (!name) { toast({ title: 'Enter a product name', type: 'error' }); return; }
         if (hsnError(hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(hsnCode), type: 'error' }); return; }
+        const dupRow = variantRows.find(r => findBarcodeOwner(inventory, r.barcode, matchedProduct?.id ?? null, r.name.trim() || 'Default'));
+        if (dupRow) { toast({ title: 'Barcode already in use', description: `Change the barcode for ${dupRow.name || 'this item'}.`, type: 'error' }); return; }
         const mappedRows = variantRows.map(r => {
             const { _codeIsAuto, _collapsed, ...row } = r;
             const qty = Number.parseFloat(row.quantity) || 0;
@@ -1048,6 +1087,7 @@ const Products = () => {
                 id: i,
                 name: vName,
                 variantCode: vObj.code || '',
+                barcode: vObj.barcode || '',
                 variantColor: vObj.color || '',
                 variantDescription: vObj.description || '',
                 currentStock: vObj.quantity || 0,
@@ -1083,6 +1123,8 @@ const Products = () => {
     const handleSaveEdit = () => {
         if (!editingProduct.name.trim()) { toast({ title: 'Product name required', type: 'error' }); return; }
         if (hsnError(editingProduct.hsnCode)) { toast({ title: 'Check the HSN code', description: hsnError(editingProduct.hsnCode), type: 'error' }); return; }
+        const dupEdit = editVariantRows.find(r => findBarcodeOwner(inventory, r.barcode, editingProduct.id, r.name.trim() || 'Default'));
+        if (dupEdit) { toast({ title: 'Barcode already in use', description: `Change the barcode for ${dupEdit.name || 'this item'}.`, type: 'error' }); return; }
         const editMinStock = Math.min(...editVariantRows.map(r => Number.parseInt(r.minStockAlert) || 5));
         editProductFull({
             id: editingProduct.id,

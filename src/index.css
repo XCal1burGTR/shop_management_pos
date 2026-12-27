@@ -51,6 +51,11 @@
 }
 
 /* ── Print / A4 Invoice Styles ────────────────────────────────────────────── */
+/* Receipts are rendered off-screen and copied into a print window. */
+@media screen {
+  .receipt-print-area { position: fixed; left: -10000px; top: 0; width: 800px; pointer-events: none; }
+}
+
 @media print {
   @page {
     size: A4;

@@ -5,7 +5,7 @@ import { Input } from '../components/ui/Input';
 import { Modal, ModalBody, ModalFooter } from '../components/ui/Modal';
 import {
     Save, Upload, Building, Phone, Mail, FileText,
-    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User, KeyRound
+    ImageIcon, ZoomIn, Crop as CropIcon, AlertTriangle, Trash2, Receipt, User, KeyRound, Printer, RefreshCw
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { cn } from '../utils/cn';
@@ -14,6 +14,7 @@ import Cropper from 'react-easy-crop';
 import { gstinError, stateCodeFromGstin, INDIAN_STATES, GST_SCHEME } from '../lib/gst';
 import { Select } from '../components/ui/Select';
 import { LicencePanel } from '../components/licence/LicencePanel';
+import { PrinterSettings } from '../components/settings/PrinterSettings';
 
 const getCroppedImg = async (imageSrc, pixelCrop) => {
     const image = new Image();
@@ -58,6 +59,7 @@ const TABS = [
     { id: 'store',   label: 'Store',   icon: Building },
     { id: 'gst',     label: 'GST',     icon: FileText },
     { id: 'receipt', label: 'Receipt', icon: Receipt  },
+    { id: 'printing', label: 'Printing', icon: Printer },
     { id: 'owner',   label: 'Owner',   icon: User     },
     { id: 'licence', label: 'Licence', icon: KeyRound },
     { id: 'danger',  label: 'Danger',  icon: AlertTriangle },
@@ -281,6 +283,9 @@ const Settings = ({ initialTab = 'store' }) => {
                         </div>
                     </div>
                 )}
+
+                {/* Printing tab */}
+                {activeTab === 'printing' && <PrinterSettings formData={formData} setField={setField} />}
 
                 {/* Licence tab */}
                 {activeTab === 'licence' && <LicencePanel />}

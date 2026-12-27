@@ -19,6 +19,8 @@ import { useAuth } from '../context/AuthContext';
 import { Invoice } from '../components/receipt/Invoice';
 import { useLicence } from '../context/LicenceContext';
 import { LicencePanel } from '../components/licence/LicencePanel';
+import { findByCode, useBarcodeScanner } from '../lib/barcode';
+import { printRenderedReceipt } from '../lib/print';
 import { gstinError, stateCodeFromGstin, INDIAN_STATES } from '../lib/gst';
 
 import ipcRenderer from '../lib/ipc';
@@ -271,21 +273,19 @@ const POS = () => {
     const [cartOpen, setCartOpen] = useState(false);
     const [paymentModalOpen, setPaymentModalOpen] = useState(false);
 
-    // Trigger print after React renders the receipt portal
+    // Print after React renders the receipt portal.
     useEffect(() => {
         if (!printData) return;
         const timer = setTimeout(async () => {
             try {
-                const area = document.querySelector('.receipt-print-area');
-                if (area) {
-                    await ipcRenderer.invoke('print-receipt', area.innerHTML);
-                }
+                const res = await printRenderedReceipt(settings);
+                if (!res.ok) toast({ title: 'Bill saved, but it didn’t print', description: `${String(res.error).replace(/\.?$/, '.')} You can print it again from Order History.`, type: 'error' });
             } finally {
                 setPrintData(null);
             }
         }, 300);
         return () => clearTimeout(timer);
-    }, [printData]);
+    }, [printData]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const filteredProducts = inventory.filter(p => {
         const term = searchTerm.toLowerCase();
@@ -295,7 +295,8 @@ const POS = () => {
         if (p.variants) {
             return Object.entries(p.variants).some(([vName, vData]) =>
                 vName.toLowerCase().includes(term) ||
-                vData.code?.toLowerCase().includes(term)
+                vData.code?.toLowerCase().includes(term) ||
+                vData.barcode?.toLowerCase().includes(term)
             );
         }
         return false;
@@ -320,6 +321,35 @@ const POS = () => {
         }
     };
 
+    /** Add one unit of a product variant to the cart, respecting stock. Returns true if added. */
+    const addVariantToCart = (product, variantName, variantData, { quiet = false } = {}) => {
+        const cartId = `${product.id}-${variantName}`;
+        const existing = cart.find(i => i.id === cartId);
+        const currentQty = existing ? existing.quantity : 0;
+        const label = variantName === 'Default' ? product.name : `${product.name} (${variantName})`;
+        if ((variantData.quantity || 0) <= 0) {
+            toast({ title: 'Out of stock', description: `${label} is out of stock.`, type: 'error' });
+            return false;
+        }
+        if (currentQty >= variantData.quantity) {
+            toast({ title: 'Stock limit reached', description: `Only ${variantData.quantity} of ${label} available.`, type: 'error' });
+            return false;
+        }
+        addToCart({
+            ...product,
+            id: cartId,
+            name: `${product.name} (${variantName})`,
+            price: Number.parseFloat(variantData.price) || 0,
+            gstRate: Number.parseFloat(variantData.gstRate) || 0,
+            hsnCode: product.hsnCode,
+            originalId: product.id,
+            variantName,
+            maxStock: variantData.quantity
+        });
+        if (!quiet) toast({ title: `${variantName === 'Default' ? product.name : variantName} added`, type: 'success' });
+        return true;
+    };
+
     const handleVariantSelect = (variantName, variantData) => {
         if (!activeProduct) return;
         if (activeProduct.name.toLowerCase().includes('recharge')) {
@@ -327,28 +357,37 @@ const POS = () => {
             setRechargeInputs({ number: '', amount: variantData.price ? variantData.price.toString() : '' });
             return;
         }
-        const cartId = `${activeProduct.id}-${variantName}`;
-        const existing = cart.find(i => i.id === cartId);
-        const currentQty = existing ? existing.quantity : 0;
-        if (variantData.quantity <= 0) {
-            toast({ title: 'Out of stock', description: `${variantName} is out of stock.`, type: 'error' });
-            return;
+        addVariantToCart(activeProduct, variantName, variantData);
+    };
+
+    /** A scanned or typed code: add the matching item straight to the bill. */
+    const handleCode = (raw) => {
+        const hit = findByCode(inventory, raw);
+        if (!hit) {
+            toast({ title: 'No product with this code', description: `“${raw}” isn’t on any product yet. Add it as a barcode in Products.`, type: 'error' });
+            return false;
         }
-        if (currentQty >= variantData.quantity) {
-            toast({ title: 'Stock limit reached', description: `Only ${variantData.quantity} of ${variantName} available.`, type: 'error' });
-            return;
+        if (hit.product.isVariablePrice) { setActiveProduct(null); handleProductClick(hit.product); return true; }
+        const added = addVariantToCart(hit.product, hit.variantName, hit.variant, { quiet: true });
+        if (added) toast({ title: 'Added', description: hit.variantName === 'Default' ? hit.product.name : `${hit.product.name} (${hit.variantName})`, type: 'success' });
+        return added;
+    };
+
+    useBarcodeScanner((code) => { if (!paymentModalOpen && !rechargeModal.isOpen) handleCode(code); });
+
+    const handleSearchKeyDown = (e) => {
+        if (e.key !== 'Enter') return;
+        const term = searchTerm.trim();
+        if (!term) return;
+        e.preventDefault();
+        if (findByCode(inventory, term)) {
+            handleCode(term);
+            setSearchTerm('');
+        } else if (filteredProducts.length === 1) {
+            handleProductClick(filteredProducts[0]);
+        } else {
+            toast({ title: filteredProducts.length ? 'Pick the product from the list' : 'No match', description: filteredProducts.length ? `${filteredProducts.length} products match “${term}”.` : 'Check the spelling or scan the barcode.', type: 'info' });
         }
-        addToCart({
-            ...activeProduct,
-            id: cartId,
-            name: `${activeProduct.name} (${variantName})`,
-            price: Number.parseFloat(variantData.price) || 0,
-            gstRate: Number.parseFloat(variantData.gstRate) || 0,
-            originalId: activeProduct.id,
-            variantName,
-            maxStock: variantData.quantity
-        });
-        toast({ title: `${variantName} added`, type: 'success' });
     };
 
     const handleRechargeSubmit = () => {
@@ -397,7 +436,7 @@ const POS = () => {
         const order = processSale(cart, discount, paymentInfo, invoiceId, {
             buyer, placeOfSupply: paymentInfo.placeOfSupply || '', cashier,
         });
-        setPrintData(order);
+        if (settings.autoPrint !== false) setPrintData(order);
         if (paymentInfo.isCreditSale && paymentInfo.creditCustomer) {
             addCredit({
                 orderId: invoiceId,
@@ -437,10 +476,13 @@ const POS = () => {
                     <div className="relative z-10 flex-shrink-0">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
                         <Input
-                            placeholder="Search products..."
+                            placeholder="Search, or scan a barcode and press Enter"
                             className="pl-9 h-10"
                             value={searchTerm}
                             onChange={e => setSearchTerm(e.target.value)}
+                            onKeyDown={handleSearchKeyDown}
+                            autoFocus
+                            aria-label="Search products or scan barcode"
                         />
                     </div>
 
@@ -448,7 +490,9 @@ const POS = () => {
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 xl:grid-cols-4 gap-3 content-start pb-4">
                             {filteredProducts.length === 0 ? (
                                 <div className="col-span-full">
-                                    <EmptyState icon={Package} title="No products found" description="Try a different search term." />
+                                    {inventory.length === 0
+                                        ? <EmptyState icon={Package} title="No products yet" description="Add your first product in Products, then it shows up here for billing." />
+                                        : <EmptyState icon={Package} title={`No products match “${searchTerm}”`} description="Check the spelling, search by code or barcode, or clear the search to see everything." />}
                                 </div>
                             ) : filteredProducts.map(product => {
                                 const variantEntries = (!product.isVariablePrice && product.variants) ? Object.entries(product.variants) : [];
@@ -726,7 +770,7 @@ const POS = () => {
             {/* ── Thermal Receipt (Print Only) — rendered as portal so print CSS can target it directly ── */}
             {printData && createPortal(
                 <div className="receipt-print-area">
-                    <Invoice order={printData} settings={settings} />
+                    <Invoice order={printData} settings={settings} format={settings.receiptFormat || 'a4'} />
                 </div>,
                 document.body
             )}

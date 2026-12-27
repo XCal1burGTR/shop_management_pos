@@ -179,10 +179,90 @@ export const A4Invoice = ({ m, settings }) => {
 
 A4Invoice.propTypes = { m: PropTypes.object.isRequired, settings: PropTypes.object.isRequired };
 
-/** Prints any saved order. format: 'a4' (default). Thermal formats are added separately. */
+// ── Thermal roll receipt (80 mm / 58 mm) ─────────────────────────────────────
+// 80 mm paper prints about 72 mm wide; 58 mm prints about 48 mm.
+const T = (w) => ({
+    page: { width: w === '58mm' ? '48mm' : '72mm', fontFamily: '"Courier New", Courier, monospace', fontSize: w === '58mm' ? '10px' : '11px', color: '#000', lineHeight: '1.35' },
+    center: { textAlign: 'center' },
+    hr: { borderTop: '1px dashed #000', margin: '4px 0' },
+    row: { display: 'flex', justifyContent: 'space-between', gap: '6px' },
+    big: { fontSize: w === '58mm' ? '13px' : '15px', fontWeight: '700' },
+});
+
+const n2 = (n) => (Number(n) || 0).toFixed(2);
+
+export const ThermalReceipt = ({ m, settings, width }) => {
+    const t = T(width);
+    const showTax = !m.isComposition;
+    return (
+        <div style={t.page}>
+            <div style={t.center}>
+                <div style={t.big}>{settings.storeName || 'My Store'}</div>
+                {settings.address && <div>{settings.address}</div>}
+                {settings.phone && <div>Ph: {settings.phone}</div>}
+                {settings.gstin && <div>GSTIN: {settings.gstin}</div>}
+                {settings.drugLicenceNo && <div>DL: {settings.drugLicenceNo}</div>}
+                <div style={{ fontWeight: '700', marginTop: '3px' }}>{m.title}</div>
+            </div>
+            <div style={t.hr} />
+            <div>Bill: {m.id}</div>
+            <div>{m.date} {m.time}</div>
+            {m.cashier && <div>Cashier: {m.cashier.name || m.cashier.username}</div>}
+            {m.buyer?.name && <div>To: {m.buyer.name}</div>}
+            {m.buyer?.gstin && <div>GSTIN: {m.buyer.gstin}</div>}
+            {m.buyer?.patientName && <div>Patient: {m.buyer.patientName}</div>}
+            {m.buyer?.doctorName && <div>Dr: {m.buyer.doctorName}</div>}
+            {m.placeOfSupply && m.interState && <div>Place of supply: {stateLabel(m.placeOfSupply)}</div>}
+            {m.status === 'cancelled' && <div style={{ fontWeight: '700' }}>*** CANCELLED ***</div>}
+            <div style={t.hr} />
+            {m.lines.map((l, i) => (
+                <div key={`${l.id}-${i}`} style={{ marginBottom: '3px' }}>
+                    <div style={{ fontWeight: '700', wordBreak: 'break-word' }}>{l.baseName}{l.variantPart && l.variantPart !== 'Default' ? ` (${l.variantPart})` : ''}</div>
+                    {(l.batchNo || l.serialNo) && <div style={{ fontSize: '0.9em' }}>{l.batchNo ? `B:${l.batchNo}${l.expiryDate ? ` E:${l.expiryDate}` : ''}` : `S/N ${l.serialNo}`}</div>}
+                    <div style={t.row}>
+                        <span>{l.quantity}{l.unit && l.unit !== 'pcs' ? l.unit : ''} x {n2(l.price)}{l.hsnCode ? `  HSN ${l.hsnCode}` : ''}</span>
+                        <span>{n2(l.lineTotal)}</span>
+                    </div>
+                    {showTax && l.gstRate > 0 && <div style={{ fontSize: '0.85em' }}>GST {l.gstRate}%</div>}
+                </div>
+            ))}
+            <div style={t.hr} />
+            {m.totals.discountAmount > 0 && <div style={t.row}><span>Discount</span><span>-{n2(m.totals.discountAmount)}</span></div>}
+            <div style={t.row}><span>Taxable</span><span>{n2(m.totals.taxableValue)}</span></div>
+            {showTax && m.interState && <div style={t.row}><span>IGST</span><span>{n2(m.totals.igst)}</span></div>}
+            {showTax && !m.interState && <div style={t.row}><span>CGST</span><span>{n2(m.totals.cgst)}</span></div>}
+            {showTax && !m.interState && <div style={t.row}><span>SGST</span><span>{n2(m.totals.sgst)}</span></div>}
+            {m.totals.roundOff !== 0 && <div style={t.row}><span>Round off</span><span>{m.totals.roundOff > 0 ? '+' : '-'}{n2(Math.abs(m.totals.roundOff))}</span></div>}
+            <div style={{ ...t.row, ...t.big, marginTop: '3px' }}><span>TOTAL</span><span>{rs(m.totals.grandTotal)}</span></div>
+            <div style={t.hr} />
+            <div style={t.row}><span>Paid by {PAY_LABEL[m.paymentMethod] || 'Cash'}</span>{m.tenderedAmount != null && <span>{rs(m.tenderedAmount)}</span>}</div>
+            {m.changeGiven > 0 && <div style={t.row}><span>Change</span><span>{rs(m.changeGiven)}</span></div>}
+            {showTax && m.hsnSummary.length > 1 && (
+                <>
+                    <div style={t.hr} />
+                    {m.hsnSummary.map((r) => (
+                        <div key={`${r.hsnCode}-${r.gstRate}`} style={{ ...t.row, fontSize: '0.85em' }}>
+                            <span>{r.hsnCode || '—'} @{r.gstRate}%</span>
+                            <span>{n2(r.taxableValue)} / {n2(r.cgst + r.sgst + r.igst)}</span>
+                        </div>
+                    ))}
+                </>
+            )}
+            {m.isComposition && <div style={{ fontSize: '0.85em', marginTop: '3px' }}>Composition taxable person, not eligible to collect tax on supplies.</div>}
+            {m.pricesIncludeGst && !m.isComposition && <div style={{ fontSize: '0.85em', marginTop: '3px' }}>Prices inclusive of GST.</div>}
+            <div style={t.hr} />
+            <div style={t.center}>{settings.footerMessage || 'Thank you!'}</div>
+            {settings.softwareCredit !== '' && <div style={{ ...t.center, fontSize: '0.8em' }}>{settings.softwareCredit || 'Billing by RetailOS'}</div>}
+        </div>
+    );
+};
+
+ThermalReceipt.propTypes = { m: PropTypes.object.isRequired, settings: PropTypes.object.isRequired, width: PropTypes.oneOf(['80mm', '58mm']).isRequired };
+
+/** Prints any saved order as an A4 invoice or a thermal roll receipt. */
 export const Invoice = ({ order, settings, format = 'a4' }) => {
     const m = toReceiptModel(order);
-    void format;
+    if (format === '80mm' || format === '58mm') return <ThermalReceipt m={m} settings={settings} width={format} />;
     return <A4Invoice m={m} settings={settings} />;
 };
 
